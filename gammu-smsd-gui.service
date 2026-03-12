@@ -1,0 +1,15 @@
+[Unit]
+Description=SMS Bridge Web App
+After=network.target gammu-smsd.service
+
+[Service]
+Type=simple
+User=dietpi
+WorkingDirectory=/home/dietpi/gammu-smsd-gui
+EnvironmentFile=/home/dietpi/gammu-smsd-gui/.env
+ExecStart=/home/dietpi/gammu-smsd-gui/venv/bin/gunicorn -b 0.0.0.0:5001 app:app
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

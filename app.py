@@ -1,0 +1,251 @@
+import csv
+import os
+import re
+import secrets
+import sqlite3
+from functools import wraps
+
+from flask import (
+    Flask,
+    jsonify,
+    render_template,
+    request,
+    session,
+)
+
+for var in ("GAMMU_DB_PATH", "GAMMU_GUI_PASSWORD"):
+    if var not in os.environ:
+        raise SystemExit(f"Missing required environment variable: {var}. Copy .env.example to .env and fill it in.")
+
+app = Flask(__name__)
+app.secret_key = os.environ.get("SECRET_KEY", secrets.token_hex(32))
+
+GAMMU_DB_PATH = os.environ["GAMMU_DB_PATH"]
+GAMMU_GUI_PASSWORD = os.environ["GAMMU_GUI_PASSWORD"]
+CONTACTS_CSV = os.environ.get("CONTACTS_CSV")
+
+
+def normalize_phone(number):
+    """Strip everything except digits and leading +."""
+    return re.sub(r'[^\d+]', '', number)
+
+
+def load_contacts():
+    """Load Google CSV contacts into a phone→name lookup dict."""
+    contacts = {}
+    if not CONTACTS_CSV:
+        return contacts
+    csv_path = os.path.join(os.path.dirname(__file__), CONTACTS_CSV)
+    if not os.path.exists(csv_path):
+        print(f"Warning: CONTACTS_CSV={CONTACTS_CSV} not found, skipping contact loading")
+        return contacts
+    with open(csv_path, encoding='utf-8') as f:
+        for row in csv.DictReader(f):
+            # Build display name from first/last or fall back to org
+            parts = [row.get('First Name', ''), row.get('Last Name', '')]
+            name = ' '.join(p for p in parts if p).strip()
+            if not name:
+                name = row.get('Organization Name', '').strip()
+            if not name:
+                continue
+            # Check all phone columns
+            for key in row:
+                if key.startswith('Phone') and key.endswith('Value') and row[key]:
+                    for num in row[key].split(':::'):
+                        normalized = normalize_phone(num.strip())
+                        if normalized:
+                            contacts[normalized] = name
+    return contacts
+
+
+CONTACTS = load_contacts()
+
+
+def get_db():
+    conn = sqlite3.connect(GAMMU_DB_PATH, timeout=10)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    return conn
+
+
+def login_required(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if not session.get("authenticated"):
+            return jsonify({"error": "unauthorized"}), 401
+        return f(*args, **kwargs)
+    return decorated
+
+
+@app.route("/")
+def index():
+    return render_template("index.html")
+
+
+@app.route("/api/login", methods=["POST"])
+def login():
+    data = request.get_json()
+    if data and data.get("password") == GAMMU_GUI_PASSWORD:
+        session["authenticated"] = True
+        return jsonify({"ok": True})
+    return jsonify({"error": "wrong password"}), 401
+
+
+@app.route("/api/logout", methods=["POST"])
+def logout():
+    session.clear()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/conversations")
+@login_required
+def conversations():
+    db = get_db()
+    try:
+        rows = db.execute("""
+            SELECT number, text, timestamp, direction, unread_count
+            FROM (
+                SELECT
+                    SenderNumber AS number,
+                    TextDecoded AS text,
+                    ReceivingDateTime AS timestamp,
+                    'incoming' AS direction,
+                    0 AS unread_count
+                FROM inbox
+                UNION ALL
+                SELECT
+                    DestinationNumber AS number,
+                    TextDecoded AS text,
+                    SendingDateTime AS timestamp,
+                    'outgoing' AS direction,
+                    0 AS unread_count
+                FROM sentitems
+            )
+            ORDER BY timestamp DESC
+        """).fetchall()
+    finally:
+        db.close()
+
+    convos = {}
+    for row in rows:
+        num = row["number"]
+        if num not in convos:
+            convos[num] = {
+                "number": num,
+                "name": CONTACTS.get(normalize_phone(num), ""),
+                "last_message": row["text"],
+                "last_time": row["timestamp"],
+                "direction": row["direction"],
+            }
+
+    # Count unread (inbox messages) per number
+    db = get_db()
+    try:
+        unread_rows = db.execute("""
+            SELECT SenderNumber, COUNT(*) as cnt
+            FROM inbox
+            WHERE Processed = 'false'
+            GROUP BY SenderNumber
+        """).fetchall()
+    except sqlite3.OperationalError:
+        # Processed column may not exist in all gammu versions
+        unread_rows = []
+    finally:
+        db.close()
+
+    for row in unread_rows:
+        num = row["SenderNumber"]
+        if num in convos:
+            convos[num]["unread_count"] = row["cnt"]
+
+    result = sorted(convos.values(), key=lambda c: c["last_time"], reverse=True)
+    return jsonify(result)
+
+
+@app.route("/api/conversations/<path:number>")
+@login_required
+def conversation_messages(number):
+    db = get_db()
+    try:
+        messages = db.execute("""
+            SELECT text, timestamp, direction, unread
+            FROM (
+                SELECT
+                    TextDecoded AS text,
+                    ReceivingDateTime AS timestamp,
+                    'incoming' AS direction,
+                    CASE WHEN Processed = 'false' THEN 1 ELSE 0 END AS unread
+                FROM inbox
+                WHERE SenderNumber = ?
+                UNION ALL
+                SELECT
+                    TextDecoded AS text,
+                    SendingDateTime AS timestamp,
+                    'outgoing' AS direction,
+                    0 AS unread
+                FROM sentitems
+                WHERE DestinationNumber = ?
+            )
+            ORDER BY timestamp ASC
+        """, (number, number)).fetchall()
+    finally:
+        db.close()
+
+    return jsonify([dict(m) for m in messages])
+
+
+@app.route("/api/conversations/<path:number>/read", methods=["POST"])
+@login_required
+def mark_read(number):
+    db = get_db()
+    try:
+        db.execute("UPDATE inbox SET Processed = 'true' WHERE SenderNumber = ? AND Processed = 'false'", (number,))
+        db.commit()
+    finally:
+        db.close()
+
+    return jsonify({"ok": True})
+
+
+@app.route("/api/send", methods=["POST"])
+@login_required
+def send():
+    data = request.get_json()
+    to = data.get("to", "").replace(" ", "").replace("-", "").replace("(", "").replace(")", "").strip()
+    text = data.get("text", "").strip()
+
+    if not to or not text:
+        return jsonify({"error": "missing 'to' or 'text'"}), 400
+
+    db = get_db()
+    try:
+        db.execute("""
+            INSERT INTO outbox
+                (DestinationNumber, TextDecoded, Coding, CreatorID, MultiPart, Class)
+            VALUES
+                (?, ?, 'Unicode_No_Compression', 'gammu-smsd-gui', 'false', -1)
+        """, (to, text))
+        db.commit()
+    finally:
+        db.close()
+
+    return jsonify({"ok": True})
+
+
+@app.route("/api/conversations/<path:number>", methods=["DELETE"])
+@login_required
+def delete_conversation(number):
+    db = get_db()
+    try:
+        db.execute("DELETE FROM inbox WHERE SenderNumber = ?", (number,))
+        db.execute("DELETE FROM sentitems WHERE DestinationNumber = ?", (number,))
+        db.commit()
+    finally:
+        db.close()
+
+    return jsonify({"ok": True})
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 5001))
+    app.run(host="0.0.0.0", port=port, debug=True)
