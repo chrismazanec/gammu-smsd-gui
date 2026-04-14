@@ -139,3 +139,7 @@ To update contacts, re-export and replace the file, then restart the service.
 ## Gammu unicode support
 
 For emoji in outgoing SMS, the app uses `Unicode_No_Compression` coding. For incoming SMS, gammu has limited emoji support — this is a known gammu limitation with characters outside the Basic Multilingual Plane.
+
+## Long messages (multipart SMS)
+
+Outgoing messages longer than 70 characters (Unicode SMS single-part limit) are split into 67-char segments. The first segment goes into `outbox` with `MultiPart='true'`, the rest into `outbox_multipart`. Each segment carries a concatenation UDH (`050003<ref><total><seq>`) so the recipient's phone reassembles them into one SMS. Sentitems parts are merged back into a single message in the UI by grouping on `ID` and ordering by `SequencePosition`.

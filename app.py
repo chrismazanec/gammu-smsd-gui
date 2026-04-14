@@ -1,5 +1,6 @@
 import csv
 import os
+import random
 import re
 import secrets
 import sqlite3
@@ -114,12 +115,14 @@ def conversations():
                 FROM inbox
                 UNION ALL
                 SELECT
-                    DestinationNumber AS number,
-                    TextDecoded AS text,
-                    SendingDateTime AS timestamp,
+                    s.DestinationNumber AS number,
+                    (SELECT GROUP_CONCAT(TextDecoded, '' ORDER BY SequencePosition)
+                     FROM sentitems s2 WHERE s2.ID = s.ID) AS text,
+                    s.SendingDateTime AS timestamp,
                     'outgoing' AS direction,
                     0 AS unread_count
-                FROM sentitems
+                FROM sentitems s
+                WHERE s.SequencePosition = 1
             )
             ORDER BY timestamp DESC
         """).fetchall()
@@ -179,12 +182,13 @@ def conversation_messages(number):
                 WHERE SenderNumber = ?
                 UNION ALL
                 SELECT
-                    TextDecoded AS text,
-                    SendingDateTime AS timestamp,
+                    (SELECT GROUP_CONCAT(TextDecoded, '' ORDER BY SequencePosition)
+                     FROM sentitems s2 WHERE s2.ID = s.ID) AS text,
+                    s.SendingDateTime AS timestamp,
                     'outgoing' AS direction,
                     0 AS unread
-                FROM sentitems
-                WHERE DestinationNumber = ?
+                FROM sentitems s
+                WHERE s.DestinationNumber = ? AND s.SequencePosition = 1
             )
             ORDER BY timestamp ASC
         """, (number, number)).fetchall()
@@ -217,14 +221,33 @@ def send():
     if not to or not text:
         return jsonify({"error": "missing 'to' or 'text'"}), 400
 
+    # Unicode SMS: 70 chars single-part, 67 chars per multipart segment (UDH overhead).
+    # For multipart, generate UDH 050003<ref><total><seq> so the recipient reassembles.
+    if len(text) <= 70:
+        parts = [text]
+        udhs = [None]
+    else:
+        parts = [text[i:i + 67] for i in range(0, len(text), 67)]
+        ref = random.randint(0, 255)
+        total = len(parts)
+        udhs = [f"050003{ref:02X}{total:02X}{seq:02X}" for seq in range(1, total + 1)]
+
     db = get_db()
     try:
-        db.execute("""
+        cursor = db.execute("""
             INSERT INTO outbox
-                (DestinationNumber, TextDecoded, Coding, CreatorID, MultiPart, Class)
+                (DestinationNumber, TextDecoded, Coding, UDH, CreatorID, MultiPart, Class)
             VALUES
-                (?, ?, 'Unicode_No_Compression', 'gammu-smsd-gui', 'false', -1)
-        """, (to, text))
+                (?, ?, 'Unicode_No_Compression', ?, 'gammu-smsd-gui', ?, -1)
+        """, (to, parts[0], udhs[0], 'true' if len(parts) > 1 else 'false'))
+        msg_id = cursor.lastrowid
+        for seq, (part, udh) in enumerate(zip(parts[1:], udhs[1:]), start=2):
+            db.execute("""
+                INSERT INTO outbox_multipart
+                    (ID, SequencePosition, TextDecoded, Coding, UDH, Class)
+                VALUES
+                    (?, ?, ?, 'Unicode_No_Compression', ?, -1)
+            """, (msg_id, seq, part, udh))
         db.commit()
     finally:
         db.close()
