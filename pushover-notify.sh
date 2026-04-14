@@ -20,7 +20,14 @@ if [ -z "$PUSHOVER_USER" ] || [ -z "$PUSHOVER_TOKEN" ]; then
 fi
 
 FROM="${SMS_1_NUMBER:-unknown}"
-TEXT="${SMS_1_TEXT:-no text}"
+# Prefer gammu's reassembled concatenated text, fall back to raw part text
+TEXT="${DECODED_1_TEXT:-${SMS_1_TEXT:-}}"
+
+# Skip empty continuation parts of multipart SMS (gammu calls this script once per part;
+# only the first carries the reassembled text, the rest arrive with empty body)
+if [ -z "$TEXT" ]; then
+    exit 0
+fi
 
 curl -s \
     --form-string "token=$PUSHOVER_TOKEN" \

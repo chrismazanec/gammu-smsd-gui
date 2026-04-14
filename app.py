@@ -113,18 +113,32 @@ def conversations():
                     'incoming' AS direction,
                     0 AS unread_count
                 FROM inbox
+                WHERE TextDecoded != ''
                 UNION ALL
                 SELECT
                     s.DestinationNumber AS number,
-                    (SELECT GROUP_CONCAT(TextDecoded, '' ORDER BY SequencePosition)
-                     FROM sentitems s2 WHERE s2.ID = s.ID) AS text,
-                    s.SendingDateTime AS timestamp,
+                    (SELECT GROUP_CONCAT(TextDecoded, '' ORDER BY SequencePosition) FROM (
+                        SELECT TextDecoded, SequencePosition FROM sentitems WHERE ID = s.ID
+                        UNION ALL
+                        SELECT TextDecoded, SequencePosition FROM outbox_multipart WHERE ID = s.ID
+                    )) AS text,
+                    datetime(s.InsertIntoDB, 'localtime') AS timestamp,
                     'outgoing' AS direction,
                     0 AS unread_count
                 FROM sentitems s
                 WHERE s.SequencePosition = 1
+                UNION ALL
+                SELECT
+                    o.DestinationNumber AS number,
+                    o.TextDecoded || COALESCE((SELECT GROUP_CONCAT(TextDecoded, '' ORDER BY SequencePosition)
+                                               FROM outbox_multipart WHERE ID = o.ID), '') AS text,
+                    datetime(o.InsertIntoDB, 'localtime') AS timestamp,
+                    'outgoing' AS direction,
+                    0 AS unread_count
+                FROM outbox o
+                WHERE NOT EXISTS (SELECT 1 FROM sentitems WHERE ID = o.ID)
             )
-            ORDER BY timestamp DESC
+            ORDER BY timestamp DESC, direction DESC
         """).fetchall()
     finally:
         db.close()
@@ -147,7 +161,7 @@ def conversations():
         unread_rows = db.execute("""
             SELECT SenderNumber, COUNT(*) as cnt
             FROM inbox
-            WHERE Processed = 'false'
+            WHERE Processed = 'false' AND TextDecoded != ''
             GROUP BY SenderNumber
         """).fetchall()
     except sqlite3.OperationalError:
@@ -179,19 +193,32 @@ def conversation_messages(number):
                     'incoming' AS direction,
                     CASE WHEN Processed = 'false' THEN 1 ELSE 0 END AS unread
                 FROM inbox
-                WHERE SenderNumber = ?
+                WHERE SenderNumber = ? AND TextDecoded != ''
                 UNION ALL
                 SELECT
-                    (SELECT GROUP_CONCAT(TextDecoded, '' ORDER BY SequencePosition)
-                     FROM sentitems s2 WHERE s2.ID = s.ID) AS text,
-                    s.SendingDateTime AS timestamp,
+                    (SELECT GROUP_CONCAT(TextDecoded, '' ORDER BY SequencePosition) FROM (
+                        SELECT TextDecoded, SequencePosition FROM sentitems WHERE ID = s.ID
+                        UNION ALL
+                        SELECT TextDecoded, SequencePosition FROM outbox_multipart WHERE ID = s.ID
+                    )) AS text,
+                    datetime(s.InsertIntoDB, 'localtime') AS timestamp,
                     'outgoing' AS direction,
                     0 AS unread
                 FROM sentitems s
                 WHERE s.DestinationNumber = ? AND s.SequencePosition = 1
+                UNION ALL
+                SELECT
+                    o.TextDecoded || COALESCE((SELECT GROUP_CONCAT(TextDecoded, '' ORDER BY SequencePosition)
+                                               FROM outbox_multipart WHERE ID = o.ID), '') AS text,
+                    datetime(o.InsertIntoDB, 'localtime') AS timestamp,
+                    'outgoing' AS direction,
+                    0 AS unread
+                FROM outbox o
+                WHERE o.DestinationNumber = ?
+                  AND NOT EXISTS (SELECT 1 FROM sentitems WHERE ID = o.ID)
             )
-            ORDER BY timestamp ASC
-        """, (number, number)).fetchall()
+            ORDER BY timestamp ASC, direction DESC
+        """, (number, number, number)).fetchall()
     finally:
         db.close()
 

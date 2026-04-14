@@ -142,4 +142,8 @@ For emoji in outgoing SMS, the app uses `Unicode_No_Compression` coding. For inc
 
 ## Long messages (multipart SMS)
 
-Outgoing messages longer than 70 characters (Unicode SMS single-part limit) are split into 67-char segments. The first segment goes into `outbox` with `MultiPart='true'`, the rest into `outbox_multipart`. Each segment carries a concatenation UDH (`050003<ref><total><seq>`) so the recipient's phone reassembles them into one SMS. Sentitems parts are merged back into a single message in the UI by grouping on `ID` and ordering by `SequencePosition`.
+Outgoing messages longer than 70 characters (Unicode SMS single-part limit) are split into 67-char segments. The first segment goes into `outbox` with `MultiPart='true'`, the rest into `outbox_multipart`. Each segment carries a concatenation UDH (`050003<ref><total><seq>`) so the recipient's phone reassembles them into one SMS.
+
+In the UI, outgoing messages are reassembled from `sentitems` (sent parts) plus any remaining parts still pending in `outbox_multipart`, and pending `outbox` rows are shown immediately so the message appears without a delay. Timestamps use `InsertIntoDB` (click time) so a message doesn't jump in the list when gammu moves parts from outbox to sentitems. Empty inbox rows (continuation parts of reassembled incoming multipart) are filtered out.
+
+Pushover notifications prefer gammu's `DECODED_1_TEXT` (full reassembled text) over per-part `SMS_1_TEXT`, and skip continuation parts with empty body.
