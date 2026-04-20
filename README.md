@@ -68,6 +68,15 @@ systemctl enable --now gammu-smsd.service
 systemctl status gammu-smsd.service
 ```
 
+### Auto-restart on modem failure
+
+USB modems occasionally drop due to protocol errors or timeouts. Install the systemd drop-in to auto-restart gammu-smsd on failure (max 5 restarts per 5 minutes):
+
+```bash
+sudo cp -r gammu-smsd.service.d /etc/systemd/system/
+sudo systemctl daemon-reload
+```
+
 ### Test sending a message
 
 ```bash
