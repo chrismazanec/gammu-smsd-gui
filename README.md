@@ -109,16 +109,16 @@ venv/bin/pip install -r requirements.txt
 
 ```bash
 python create_test_db.py
-GAMMU_DB_PATH=test_smsd.db GAMMU_GUI_PASSWORD=sms CONTACTS_CSV=contacts.csv venv/bin/python app.py
+GAMMU_DB_PATH=test_smsd.db GAMMU_GUI_PASSWORD=sms CONTACTS_CSV=contacts.example.csv venv/bin/python app.py
 # Open http://localhost:5001, password: sms
 ```
 
-## Deploy to Pi
+## Deploy
+
+First install, on the server:
 
 ```bash
-scp -O -r ../gammu-smsd-gui dietpi@pizero:~/
-
-ssh dietpi@pizero
+git clone https://github.com/chrismazanec/gammu-smsd-gui.git ~/gammu-smsd-gui
 cd ~/gammu-smsd-gui
 sudo apt install python3-venv -y
 python3 -m venv venv
@@ -139,9 +139,18 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now gammu-smsd-gui
 ```
 
+Updates, from the dev machine (the server always tracks `main`):
+
+```bash
+git push
+ssh dietpi@<host> 'cd ~/gammu-smsd-gui && git pull --ff-only && venv/bin/pip install -q -r requirements.txt && sudo systemctl restart gammu-smsd-gui'
+```
+
+`.env` and `contacts.csv` are gitignored, so pulls never touch them.
+
 ## Contacts
 
-Export your Google Contacts as "Google CSV" and place the file as `contacts.csv` in the project directory. The app resolves phone numbers to contact names in the conversation list and chat header.
+Export your Google Contacts as "Google CSV" and place the file as `contacts.csv` in the project directory (gitignored; `contacts.example.csv` is a sample of the format). The app resolves phone numbers to contact names in the conversation list and chat header.
 
 To update contacts, re-export and replace the file, then restart the service.
 

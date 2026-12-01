@@ -1,0 +1,52 @@
+# AGENTS.md
+
+Guidance for coding agents working in this repository.
+
+## What this is
+
+A single-page Flask web app for reading/sending SMS through a `gammu-smsd` modem daemon, meant to run on a small always-on box (Raspberry Pi / DietPi) and be reached over Tailscale. It does not talk to the modem directly — it reads and writes the SQLite database that `gammu-smsd` itself polls (`inbox`, `outbox`, `sentitems`, `outbox_multipart` tables, schema owned by gammu, not this repo). Incoming SMS notifications go out via Pushover through a shell script gammu-smsd invokes directly (`RunOnReceive`), independent of the Flask app.
+
+```
+Phone browser (via Tailscale) → Flask app (Pi :5001) → gammu-smsd SQLite DB ← gammu-smsd daemon ↔ modem
+Incoming SMS → gammu-smsd RunOnReceive → pushover-notify.sh → Pushover
+```
+
+## Running locally
+
+```bash
+python3 -m venv venv && venv/bin/pip install -r requirements.txt
+python create_test_db.py   # (re)creates test_smsd.db with sample conversations
+GAMMU_DB_PATH=test_smsd.db GAMMU_GUI_PASSWORD=sms CONTACTS_CSV=contacts.example.csv venv/bin/python app.py
+# http://localhost:5001, password: sms
+```
+
+There is no test suite, linter, or build step. `app.py` requires `GAMMU_DB_PATH` and `GAMMU_GUI_PASSWORD` env vars at startup and will refuse to boot without them (see `.env.example` for the full set, including `PUSHOVER_USER`/`PUSHOVER_TOKEN`/`GAMMU_GUI_URL`/`CONTACTS_CSV`). `create_test_db.py` hand-builds gammu's `inbox`/`outbox`/`sentitems` table schema from scratch — if gammu's real schema changes, update it there too.
+
+## Architecture
+
+- **`app.py`** — the entire backend: Flask routes, auth (single shared password, session cookie via `app.secret_key`), SQLite access (`get_db()`, one connection per request, WAL mode), and the contacts CSV loader. No ORM, no migrations — raw SQL against gammu's tables.
+- **`templates/index.html`** + **`static/app.js`** + **`static/style.css`** — single-page app, no build tooling/framework. `app.js` does auth, polling (15s interval via `setInterval`), conversation list rendering, swipe-to-delete, and message compose, all via vanilla `fetch`.
+- **`static/sw.js`** / **`static/manifest.json`** — PWA install support (mobile-first dark UI, installable to home screen).
+- **`contacts.csv`** — Google Contacts CSV export, loaded once at process startup into an in-memory phone→name dict (`load_contacts()`); restart the process to pick up changes. The tracked `contacts.example.csv` is a 5-line sample; the real export is gitignored (`contacts.csv` on the server, `contacts.csv.chris` locally). Never read, print, or commit the real one — the GitHub repo is public.
+- **`pushover-notify.sh`** — invoked directly by gammu-smsd's `RunOnReceive` hook (not by the Flask app), reads Pushover creds from `.env`, and posts a push notification for incoming SMS. Runs independently of whether the Flask app is up.
+- **`gammu-smsd-gui.service`** / **`gammu-smsd.service.d/restart.conf`** — systemd unit for the web app (runs under gunicorn) and a drop-in for gammu-smsd's own auto-restart-on-failure behavior. These are deployment artifacts for the server, not used in local dev.
+
+### Conversations model
+
+There's no message/conversation table — conversations are synthesized in SQL by `UNION ALL`-ing three gammu tables (`inbox` for incoming, `sentitems` for sent, `outbox`/`outbox_multipart` for pending-not-yet-sent) and grouping by phone number in Python (`conversations()` and `conversation_messages()` in `app.py`). Any change to how messages are listed or ordered likely needs to touch both of those routes symmetrically, plus mirror logic in `app.js`'s renderers.
+
+### Multipart (long) SMS
+
+Outgoing text over 70 chars is split client-side in `send()` (`app.py`) into 67-char segments with a manual concatenation UDH (`050003<ref><total><seq>`) so the recipient's phone reassembles them; segment 1 goes to `outbox`, the rest to `outbox_multipart`. Both `conversations()` and `conversation_messages()` reassemble outgoing multipart text by `GROUP_CONCAT`-ing `sentitems`/`outbox_multipart` by `SequencePosition`, and use `InsertIntoDB` (not gammu's sent/delivery timestamp) so a message's position in the list doesn't jump when gammu moves it from `outbox` to `sentitems`. `pushover-notify.sh` prefers gammu's own reassembled `DECODED_1_TEXT` over the per-part `SMS_1_TEXT` and skips empty continuation-part invocations. See the README's "Long messages" section for the full rationale before changing any of this — the ordering/timestamp choices are deliberate workarounds, not incidental.
+
+## Gotchas
+
+- Emoji in incoming SMS are limited by gammu itself (outside the Basic Multilingual Plane) — this is a known upstream limitation, not a bug in this app.
+- `Processed` column on `inbox` (used for unread tracking) may not exist in all gammu versions — `conversations()` already catches `sqlite3.OperationalError` for this; preserve that if touching unread logic.
+- gammu-smsd must be pointed at the modem via `/dev/serial/by-id/...`, never `/dev/ttyUSB0`. If the modem drops off USB while the daemon holds the port, it re-enumerates as `ttyUSB1` and gammu-smsd retries the old path forever without exiting — so the `Restart=on-failure` drop-in never fires. With a by-id path the daemon's own 30 s retry reconnects by itself.
+
+## Deployment
+
+The generic install and deploy procedure is in the README. Details of the actual production host are deliberately kept out of this public repo: if a gitignored `AGENTS.local.md` exists next to this file, read it before doing anything deployment-related, and never put host-specific details (hostnames, addresses, users, versions) into tracked files.
+
+Git workflow: everything goes straight to `main` — no feature branches.

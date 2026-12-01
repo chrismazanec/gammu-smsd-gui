@@ -5,3 +5,6 @@ __pycache__/
 test_smsd.db
 *.db
 .env
+contacts.csv
+contacts.csv.*
+AGENTS.local.md
