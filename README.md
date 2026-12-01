@@ -42,7 +42,7 @@ apt -y install sqlite3 libdbd-sqlite3 gammu-smsd
 ```bash
 cat > /etc/gammu-smsdrc << EOF
 [gammu]
-device = /dev/ttyUSB0
+device = /dev/serial/by-id/usb-1a86_USB_Serial-if00-port0
 connection = at115200
 
 [smsd]
@@ -92,8 +92,8 @@ sqlite3 -header -column /var/lib/gammu/smsd.db "SELECT SendingDateTime,Destinati
 
 ### Tips
 
-- Use `dmesg | grep ttyUSB` to find your modem device path
-- If your modem shows up as a different device (e.g. `/dev/ttyACM0`), update the `device` line in `/etc/gammu-smsdrc`
+- Use `ls -l /dev/serial/by-id/` to find your modem's stable device path and put that in the `device` line in `/etc/gammu-smsdrc`
+- Don't use `/dev/ttyUSB0` directly: if the modem briefly drops off USB while gammu-smsd holds the port open, it comes back as `/dev/ttyUSB1` and the daemon retries the old path forever (it doesn't exit, so systemd's `Restart=on-failure` never fires)
 - Check `journalctl -u gammu-smsd -f` to watch logs in real time
 - Increase `debuglevel` to `1` or `2` in the config for troubleshooting
 
