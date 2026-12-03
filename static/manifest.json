@@ -1,6 +1,6 @@
 {
   "id": "/",
-  "name": "gammu-smsd-gui",
+  "name": "SMS",
   "short_name": "SMS",
   "start_url": "/",
   "scope": "/",
