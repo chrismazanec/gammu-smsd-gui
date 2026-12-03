@@ -1,0 +1,9 @@
+.git
+venv
+__pycache__
+*.db
+*.db-*
+.env
+contacts.csv
+contacts.csv.*
+AGENTS.local.md

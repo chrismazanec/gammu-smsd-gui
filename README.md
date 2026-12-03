@@ -27,6 +27,58 @@ Works with any hardware compatible with gammu-smsd. Example setup:
 - [Waveshare R800C GSM/GPRS HAT](https://rpishop.cz/iot-karty/5983-waveshare-r800c-gsmgprs-hat.html)
 - SIM card with SMS plan
 
+## Two ways to install
+
+- **Docker** (below): gammu-smsd, the web UI and a reverse proxy as containers. Good for a server that already runs Docker.
+- **Plain install** (the sections after it): Debian packages, a Python venv and systemd. Lightest, and the better choice for a small board such as a Raspberry Pi Zero 2.
+
+## Docker
+
+The repo has two images, built with the repo root as context:
+
+- `docker/gammu.Dockerfile`: Debian `gammu-smsd` plus `pushover-notify.sh`. Mount the config at `/etc/gammu-smsdrc` and the database directory at `/var/lib/gammu`.
+- `docker/gui.Dockerfile`: the web UI under gunicorn on port 5001.
+
+Compose can build them straight from GitHub:
+
+```yaml
+x-app-repo: &app_repo https://github.com/chrismazanec/gammu-smsd-gui.git#main
+
+services:
+  gammu:
+    build: { context: *app_repo, dockerfile: docker/gammu.Dockerfile }
+    restart: unless-stopped
+    user: "1000:1000"
+    group_add: ["20"]                 # dialout
+    env_file: app.env                 # PUSHOVER_USER, PUSHOVER_TOKEN, GAMMU_GUI_URL
+    environment: { TZ: Europe/Prague } # gammu writes local times
+    volumes:
+      - ./gammu-smsdrc:/etc/gammu-smsdrc:ro
+      - ./data:/var/lib/gammu
+      - /dev:/hostdev
+    device_cgroup_rules: ["c 188:* rmw"]  # ttyUSB*
+
+  gui:
+    build: { context: *app_repo, dockerfile: docker/gui.Dockerfile }
+    restart: unless-stopped
+    user: "1000:1000"
+    env_file: app.env                 # GAMMU_GUI_PASSWORD, SECRET_KEY
+    environment:
+      TZ: Europe/Prague
+      GAMMU_DB_PATH: /var/lib/gammu/smsd.db
+      CONTACTS_CSV: /app/contacts.csv
+    ports: ["127.0.0.1:5001:5001"]    # put an HTTPS proxy in front
+    volumes:
+      - ./data:/var/lib/gammu
+      - ./contacts.csv:/app/contacts.csv:ro
+```
+
+In `gammu-smsdrc` set `logfile = stderr`, `RunOnReceive = /usr/local/bin/pushover-notify.sh` and `device = /hostdev/serial/by-id/<your modem>`.
+
+Why the whole `/dev` and not `devices:`: Docker resolves a passed device once, when the container starts. When the modem drops off USB and comes back as another `ttyUSB` node, the device inside the container stays dead and gammu-smsd retries it forever. With the host `/dev` mounted, the by-id link always points to the live node. The cgroup rule still blocks every device except `ttyUSB*`.
+
+Name the env file `app.env`, not `.env`: Compose reads `.env` for its own variable substitution.
+
 ## DietPi configuration
 
 TODO
@@ -148,6 +200,10 @@ ssh dietpi@<host> 'cd ~/gammu-smsd-gui && git pull --ff-only && venv/bin/pip ins
 ```
 
 `.env` and `contacts.csv` are gitignored, so pulls never touch them.
+
+## HTTPS (needed for the PWA)
+
+Browsers install a PWA and run its service worker only over HTTPS. Put a reverse proxy in front of gunicorn, for example Caddy, and bind gunicorn to `127.0.0.1`. To keep the app private (LAN and Tailscale only), get the certificate through the ACME DNS challenge, so no port has to be open to the internet. Then set `GAMMU_GUI_URL` in `.env` to the HTTPS address.
 
 ## Contacts
 

@@ -28,8 +28,9 @@ There is no test suite, linter, or build step. `app.py` requires `GAMMU_DB_PATH`
 - **`templates/index.html`** + **`static/app.js`** + **`static/style.css`** — single-page app, no build tooling/framework. `app.js` does auth, polling (15s interval via `setInterval`), conversation list rendering, swipe-to-delete, and message compose, all via vanilla `fetch`.
 - **`static/sw.js`** / **`static/manifest.json`** — PWA install support (mobile-first dark UI, installable to home screen). `sw.js` is served by the `/sw.js` route in `app.py`, not from `/static/`, so its scope covers `/`; keep it there. It is network-first, so a deploy needs no cache-name bump. PNG icons (`icon-192/512.png`, `apple-touch-icon.png`) are rendered from `icon.svg` with `rsvg-convert`. Browsers only install a PWA and run a service worker over HTTPS (or on localhost).
 - **`contacts.csv`** — Google Contacts CSV export, loaded once at process startup into an in-memory phone→name dict (`load_contacts()`); restart the process to pick up changes. The tracked `contacts.example.csv` is a 5-line sample; the real export is gitignored (`contacts.csv` on the server, `contacts.csv.chris` locally). Never read, print, or commit the real one — the GitHub repo is public.
-- **`pushover-notify.sh`** — invoked directly by gammu-smsd's `RunOnReceive` hook (not by the Flask app), reads Pushover creds from `.env`, and posts a push notification for incoming SMS. Runs independently of whether the Flask app is up.
-- **`gammu-smsd-gui.service`** / **`gammu-smsd.service.d/restart.conf`** — systemd unit for the web app (runs under gunicorn) and a drop-in for gammu-smsd's own auto-restart-on-failure behavior. These are deployment artifacts for the server, not used in local dev.
+- **`pushover-notify.sh`** — invoked directly by gammu-smsd's `RunOnReceive` hook (not by the Flask app), reads Pushover creds from the environment (Docker) or from `.env` next to it, and posts a push notification for incoming SMS. Runs independently of whether the Flask app is up.
+- **`docker/gammu.Dockerfile`** / **`docker/gui.Dockerfile`** — images for the Docker install (README "Docker"); context is the repo root. Deployments may build them straight from GitHub `main`, so whatever is pushed to `main` ships on the next build.
+- **`gammu-smsd-gui.service`** / **`gammu-smsd.service.d/restart.conf`** — systemd unit for the web app (runs under gunicorn) and a drop-in for gammu-smsd's own auto-restart-on-failure behavior, for the plain (non-Docker) install. Not used in local dev.
 
 ### Conversations model
 
@@ -47,6 +48,6 @@ Outgoing text over 70 chars is split client-side in `send()` (`app.py`) into 67-
 
 ## Deployment
 
-The generic install and deploy procedure is in the README. Details of the actual production host are deliberately kept out of this public repo: if a gitignored `AGENTS.local.md` exists next to this file, read it before doing anything deployment-related, and never put host-specific details (hostnames, addresses, users, versions) into tracked files.
+The generic install and deploy procedure is in the README. Details of the actual production host are deliberately kept out of this public repo. They live in the private sibling repo `../gammu-smsd-gui-deploy` (HTTPS proxy, DNS, host config, deploy script): if it exists, read its `AGENTS.md` before doing anything deployment-related. Never put host-specific details (hostnames, addresses, users, versions) into this repo.
 
 Git workflow: everything goes straight to `main` — no feature branches.

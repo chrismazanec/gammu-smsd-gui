@@ -2,7 +2,7 @@
 # Called by gammu-smsd via RunOnReceive
 # Sends incoming SMS notification to Pushover
 #
-# Config loaded from .env:
+# Config from the environment (Docker: env_file), or from .env next to this script:
 #   PUSHOVER_USER   - your Pushover user key
 #   PUSHOVER_TOKEN  - your Pushover app token
 #   GAMMU_GUI_URL   - URL to the web UI
@@ -12,7 +12,9 @@
 #   SMS_1_TEXT   - message text
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-source "$SCRIPT_DIR/.env"
+if [ -f "$SCRIPT_DIR/.env" ]; then
+    source "$SCRIPT_DIR/.env"
+fi
 
 if [ -z "$PUSHOVER_USER" ] || [ -z "$PUSHOVER_TOKEN" ]; then
     echo "PUSHOVER_USER and PUSHOVER_TOKEN must be set in .env" >&2

@@ -47,6 +47,19 @@ CREATE TABLE outbox (
     CreatorID TEXT NOT NULL DEFAULT ''
 );
 
+CREATE TABLE outbox_multipart (
+    Text TEXT,
+    Coding TEXT NOT NULL DEFAULT 'Default_No_Compression',
+    UDH TEXT,
+    Class INTEGER DEFAULT '-1',
+    TextDecoded TEXT DEFAULT NULL,
+    ID INTEGER,
+    SequencePosition INTEGER NOT NULL DEFAULT '1',
+    Status TEXT NOT NULL DEFAULT 'Reserved',
+    StatusCode INTEGER NOT NULL DEFAULT '-1',
+    PRIMARY KEY (ID, SequencePosition)
+);
+
 CREATE TABLE sentitems (
     UpdatedInDB TEXT DEFAULT (datetime('now')),
     InsertIntoDB TEXT DEFAULT (datetime('now')),
