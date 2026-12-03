@@ -124,8 +124,9 @@ sudo apt install python3-venv -y
 python3 -m venv venv
 venv/bin/pip install -r requirements.txt
 
-# Create .env from example and edit
+# Create .env from example and edit (set SECRET_KEY, or every restart logs you out)
 cp .env.example .env
+chmod 600 .env
 vim .env
 
 # Ensure your user can write to the gammu DB directory

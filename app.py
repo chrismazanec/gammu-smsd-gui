@@ -11,6 +11,7 @@ from flask import (
     jsonify,
     render_template,
     request,
+    send_from_directory,
     session,
 )
 
@@ -19,7 +20,8 @@ for var in ("GAMMU_DB_PATH", "GAMMU_GUI_PASSWORD"):
         raise SystemExit(f"Missing required environment variable: {var}. Copy .env.example to .env and fill it in.")
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY", secrets.token_hex(32))
+# Without a fixed SECRET_KEY each restart makes a new key and logs everyone out.
+app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
 
 GAMMU_DB_PATH = os.environ["GAMMU_DB_PATH"]
 GAMMU_GUI_PASSWORD = os.environ["GAMMU_GUI_PASSWORD"]
@@ -81,6 +83,15 @@ def login_required(f):
 @app.route("/")
 def index():
     return render_template("index.html")
+
+
+@app.route("/sw.js")
+def service_worker():
+    # Served from the root, not /static/, so its scope covers the whole app.
+    # no-cache makes the browser check for a new worker on every load.
+    resp = send_from_directory(app.static_folder, "sw.js", max_age=0)
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 
 @app.route("/api/login", methods=["POST"])
