@@ -4,6 +4,7 @@ import random
 import re
 import secrets
 import sqlite3
+from datetime import timedelta
 from functools import wraps
 
 from flask import (
@@ -22,6 +23,10 @@ for var in ("GAMMU_DB_PATH", "GAMMU_GUI_PASSWORD"):
 app = Flask(__name__)
 # Without a fixed SECRET_KEY each restart makes a new key and logs everyone out.
 app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
+# Keep the login when the browser or the installed app closes. Each request
+# renews the cookie, so only a year without use logs the user out.
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=365)
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
 GAMMU_DB_PATH = os.environ["GAMMU_DB_PATH"]
 GAMMU_GUI_PASSWORD = os.environ["GAMMU_GUI_PASSWORD"]
@@ -98,6 +103,7 @@ def service_worker():
 def login():
     data = request.get_json()
     if data and data.get("password") == GAMMU_GUI_PASSWORD:
+        session.permanent = True
         session["authenticated"] = True
         return jsonify({"ok": True})
     return jsonify({"error": "wrong password"}), 401
