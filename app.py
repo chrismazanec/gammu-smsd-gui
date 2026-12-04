@@ -1,4 +1,5 @@
 import csv
+import json
 import os
 import random
 import re
@@ -15,6 +16,9 @@ from flask import (
     send_from_directory,
     session,
 )
+
+import contacts_sync
+from contacts_sync import normalize_phone
 
 for var in ("GAMMU_DB_PATH", "GAMMU_GUI_PASSWORD"):
     if var not in os.environ:
@@ -33,12 +37,7 @@ GAMMU_GUI_PASSWORD = os.environ["GAMMU_GUI_PASSWORD"]
 CONTACTS_CSV = os.environ.get("CONTACTS_CSV")
 
 
-def normalize_phone(number):
-    """Strip everything except digits and leading +."""
-    return re.sub(r'[^\d+]', '', number)
-
-
-def load_contacts():
+def load_contacts_csv():
     """Load the Google CSV export.
 
     Returns (lookup, entries): lookup maps a normalized number to a name,
@@ -46,13 +45,7 @@ def load_contacts():
     for the search in the new-message dialog.
     """
     contacts, entries = {}, []
-    if not CONTACTS_CSV:
-        return contacts, entries
-    csv_path = os.path.join(os.path.dirname(__file__), CONTACTS_CSV)
-    if not os.path.exists(csv_path):
-        print(f"Warning: CONTACTS_CSV={CONTACTS_CSV} not found, skipping contact loading")
-        return contacts, entries
-    with open(csv_path, encoding='utf-8') as f:
+    with open(contacts_csv_path(), encoding='utf-8') as f:
         for row in csv.DictReader(f):
             # Build display name from first/last or fall back to org
             parts = [row.get('First Name', ''), row.get('Last Name', '')]
@@ -73,8 +66,65 @@ def load_contacts():
                             if normalized not in seen:
                                 seen.add(normalized)
                                 entries.append({"name": name, "number": normalized, "label": label})
-    entries.sort(key=lambda e: e["name"].casefold())
+    entries.sort(key=lambda e: contacts_sync.sort_key(e["name"]))
     return contacts, entries
+
+
+def load_contacts_json():
+    """Load contacts.json written by contacts_sync.py (Google People API)."""
+    with open(contacts_sync.json_path(), encoding="utf-8") as f:
+        data = json.load(f)
+    contacts, entries = {}, []
+    for c in data.get("contacts", []):
+        entries.append({"name": c["name"], "number": c["number"], "label": c.get("label", "")})
+        for number in [c["number"], *c.get("aliases", [])]:
+            contacts.setdefault(number, c["name"])
+    return contacts, entries, data.get("synced")
+
+
+def contacts_csv_path():
+    return os.path.join(os.path.dirname(__file__), CONTACTS_CSV) if CONTACTS_CSV else None
+
+
+def contacts_source():
+    """contacts.json from the Google sync wins over the CSV export."""
+    path = contacts_sync.json_path()
+    if os.path.exists(path):
+        return "google", path
+    csv_path = contacts_csv_path()
+    if csv_path and os.path.exists(csv_path):
+        return "csv", csv_path
+    return None, None
+
+
+_contacts = {"key": "not loaded", "lookup": {}, "list": [], "source": None, "synced": None}
+
+
+def get_contacts():
+    """Current contacts. Reloads when the source file changes (sync, new export),
+    so no restart is needed. One stat() per call."""
+    source, path = contacts_source()
+    try:
+        key = (path, os.stat(path).st_mtime_ns) if path else None
+    except OSError:
+        key = None
+    if key == _contacts["key"]:
+        return _contacts
+    lookup, entries, synced = {}, [], None
+    try:
+        if source == "google":
+            lookup, entries, synced = load_contacts_json()
+        elif source == "csv":
+            lookup, entries = load_contacts_csv()
+    except (OSError, ValueError, KeyError) as e:
+        print(f"Warning: cannot load contacts from {path}: {e}")
+        if _contacts["list"]:
+            return _contacts  # keep the last good copy
+    if source is None and CONTACTS_CSV:
+        print(f"Warning: CONTACTS_CSV={CONTACTS_CSV} not found and no contacts.json, no contact names")
+    _contacts.update(key=key, lookup=lookup, list=entries, source=source, synced=synced)
+    write_contacts_tsv(lookup)
+    return _contacts
 
 
 def write_contacts_tsv(contacts):
@@ -98,8 +148,7 @@ def write_contacts_tsv(contacts):
         print(f"Warning: cannot write {path}: {e}")
 
 
-CONTACTS, CONTACT_LIST = load_contacts()
-write_contacts_tsv(CONTACTS)
+get_contacts()
 
 
 def get_db():
@@ -145,7 +194,24 @@ def login():
 @app.route("/api/contacts")
 @login_required
 def contacts():
-    return jsonify(CONTACT_LIST)
+    return jsonify(get_contacts()["list"])
+
+
+def sync_status():
+    c = get_contacts()
+    return {"enabled": contacts_sync.configured(), "source": c["source"],
+            "synced": c["synced"], "count": len(c["list"])}
+
+
+@app.route("/api/contacts/sync", methods=["GET", "POST"])
+@login_required
+def contacts_sync_route():
+    if request.method == "POST":
+        try:
+            contacts_sync.sync()
+        except (contacts_sync.SyncError, OSError) as e:
+            return jsonify({**sync_status(), "error": str(e)}), 502
+    return jsonify(sync_status())
 
 
 @app.route("/api/logout", methods=["POST"])
@@ -199,13 +265,14 @@ def conversations():
     finally:
         db.close()
 
+    names = get_contacts()["lookup"]
     convos = {}
     for row in rows:
         num = row["number"]
         if num not in convos:
             convos[num] = {
                 "number": num,
-                "name": CONTACTS.get(normalize_phone(num), ""),
+                "name": names.get(normalize_phone(num), ""),
                 "last_message": row["text"],
                 "last_time": row["timestamp"],
                 "direction": row["direction"],

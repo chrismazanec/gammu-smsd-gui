@@ -207,11 +207,42 @@ Browsers install a PWA and run its service worker only over HTTPS. Put a reverse
 
 ## Contacts
 
-Export your Google Contacts as "Google CSV" and place the file as `contacts.csv` in the project directory (gitignored; `contacts.example.csv` is a sample of the format). The app resolves phone numbers to contact names in the conversation list and chat header. In the New Message dialog, type part of a name or at least 3 digits of a number: the app lists matching contacts (case and diacritics do not matter, so "stefan" finds "Štefan"). A contact with more numbers shows each number with its Google label.
+The app shows contact names in the conversation list, in the chat header and in the Pushover title. In the New Message dialog, type part of a name or at least 3 digits of a number: the app lists matching contacts (case and diacritics do not matter, so "stefan" finds "Štefan"). A contact with more numbers shows each number with its Google label.
 
-At startup the app also writes `contacts.tsv` (number, tab, name) next to the database. `pushover-notify.sh` reads it and puts the sender's name in the notification title. The gammu-smsd side needs no Python for this. Set `CONTACTS_TSV` if the file is not at `/var/lib/gammu/contacts.tsv`.
+The contacts come from one of two sources:
 
-To update contacts, re-export and replace the file, then restart the web app. The restart also refreshes `contacts.tsv`.
+1. **Google sync** (`contacts_sync.py`, Google People API): writes `contacts.json` next to the database. When this file exists, the app uses it.
+2. **CSV export**: export your Google Contacts as "Google CSV" and save it as `contacts.csv` in the project directory (gitignored; `contacts.example.csv` shows the format). Set `CONTACTS_CSV`.
+
+The app checks the source file on each request and reloads it when it changes. No restart is needed. Each load also writes `contacts.tsv` (number, tab, name) next to the database. `pushover-notify.sh` reads it, so the gammu-smsd side needs no Python. Set `CONTACTS_TSV` if the file is not at `/var/lib/gammu/contacts.tsv`.
+
+### Google sync
+
+The sync reads your contacts with the read-only scope `contacts.readonly`. It needs an OAuth client and a refresh token, made once:
+
+1. Open [Google Cloud console](https://console.cloud.google.com/), create a project, for example `sms-contacts`. With Google Workspace, create it in your organization.
+2. **APIs & Services → Library**: search "Google People API" and click **Enable**.
+3. **Google Auth Platform → Branding** (or **OAuth consent screen**): click **Get started**. App name `SMS contacts`, your e-mail as support e-mail. **Audience**:
+   - **Internal** if your contacts are in a Google Workspace account. Only users of your organization can log in. The refresh token does not expire.
+   - **External** for a personal `@gmail.com` account. Then go to **Audience** and click **Publish app** (status *In production*). In status *Testing*, Google revokes the refresh token after 7 days. Google does not need to verify the app for your own use; the login only shows the warning "Google hasn't verified this app" (click **Advanced → Go to SMS contacts**).
+4. **Data access → Add or remove scopes**: add `https://www.googleapis.com/auth/contacts.readonly`. Save.
+5. **Clients → Create client**: application type **Desktop app**, name `sms-contacts`. Copy the client ID and the client secret.
+6. On a computer with a browser, get the refresh token:
+
+   ```bash
+   GOOGLE_CLIENT_ID=... GOOGLE_CLIENT_SECRET=... python3 contacts_sync.py auth > refresh-token
+   ```
+
+   Log in with the account that has the contacts and allow read access. The script prints only the token, on stdout. Pipe it into your password manager instead of a file if you can.
+7. Put `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REFRESH_TOKEN` into the web app's environment (`.env`, or an env file for Docker). Delete the `refresh-token` file.
+
+Then:
+
+- The ⟳ button in the header appears and syncs on a tap. Its tooltip shows the last sync.
+- For a daily sync, run `python contacts_sync.py` from a timer. Docker: `docker exec <gui container> python contacts_sync.py`. Plain install, as a systemd service: `EnvironmentFile=/home/dietpi/gammu-smsd-gui/.env`, `ExecStart=/home/dietpi/gammu-smsd-gui/venv/bin/python contacts_sync.py`, `WorkingDirectory=/home/dietpi/gammu-smsd-gui`. It exits non-zero when the sync fails.
+- To stop the access: [Google Account → Security → Your connections to third-party apps](https://myaccount.google.com/connections), remove `SMS contacts`.
+
+Google returns a number in E.164 form (`+421905123456`) when it can parse it, so a contact saved as `0905 123 456` still matches the sender numbers that gammu stores.
 
 ## Gammu unicode support
 

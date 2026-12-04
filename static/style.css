@@ -120,6 +120,44 @@ body {
   color: var(--text);
 }
 
+#sync-btn {
+  vertical-align: middle;
+  line-height: 0;
+}
+
+#sync-btn svg {
+  display: block;
+}
+
+.btn-icon.spinning {
+  animation: spin 1s linear infinite;
+  color: var(--accent);
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(1.5rem + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 200;
+  max-width: 90%;
+  padding: 0.6rem 1rem;
+  border-radius: 8px;
+  background: var(--surface2);
+  color: var(--text);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
+  font-size: 0.9rem;
+}
+
+.toast.error {
+  background: var(--danger);
+  color: #fff;
+}
+
 .conversation-list {
   flex: 1;
   overflow-y: auto;

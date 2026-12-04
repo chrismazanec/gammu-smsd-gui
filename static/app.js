@@ -37,10 +37,13 @@ async function showApp() {
   $("#app").style.display = "";
   await loadConversations();
   startPolling();
+  loadSyncStatus();
 
   // Open conversation from URL hash (e.g. #%2B1234567890)
   const hash = decodeURIComponent(window.location.hash.slice(1));
   if (hash) {
+    // Put the list under the chat, so back goes to the list.
+    history.replaceState(null, "", location.pathname + location.search);
     const convo = convosCache.find(c => c.number === hash);
     openConversation(hash, convo?.name);
   }
@@ -132,7 +135,12 @@ function addSwipeToDelete(el, row, number) {
 
 // --- Messages ---
 
-async function openConversation(number, name) {
+async function openConversation(number, name, fromHistory = false) {
+  if (!fromHistory) {
+    const url = "#" + encodeURIComponent(number);
+    if (history.state?.chat) history.replaceState({ chat: number }, "", url);
+    else history.pushState({ chat: number }, "", url);
+  }
   currentNumber = number;
   const chatArea = $("#chat-area");
   chatArea.classList.add("open");
@@ -182,7 +190,28 @@ function renderMessages(msgs) {
   container.scrollTop = container.scrollHeight;
 }
 
+// Back button, Escape, swipe back: an open chat has its own history entry
+// (#number), so the system back gesture returns to the list instead of
+// closing the app.
 function closeChat() {
+  if (history.state?.chat) {
+    history.back(); // popstate closes the view
+  } else {
+    closeChatView();
+  }
+}
+
+window.addEventListener("popstate", (e) => {
+  const number = e.state?.chat;
+  if (number) {
+    const convo = convosCache.find((c) => c.number === number);
+    openConversation(number, convo?.name, true);
+  } else if (currentNumber) {
+    closeChatView();
+  }
+});
+
+function closeChatView() {
   currentNumber = null;
   $("#chat-area").classList.remove("open");
   $("#compose").style.display = "none";
@@ -335,11 +364,63 @@ async function sendNewMessage() {
   });
 
   hideNewMessage();
-  // Open that conversation
-  setTimeout(() => {
-    loadConversations();
-    openConversation(to);
+  // Open that conversation, with the contact name in the header. The name comes
+  // from the contacts, also when the number was typed by hand.
+  const name = contactName(to);
+  setTimeout(async () => {
+    await loadConversations();
+    const convo = convosCache.find((c) => c.number === to);
+    openConversation(to, convo?.name || name);
   }, 500);
+}
+
+function contactName(number) {
+  const n = number.replace(/[^\d+]/g, "");
+  return contactList?.find((c) => c.number === n)?.name || "";
+}
+
+// --- Google contacts sync ---
+
+async function loadSyncStatus() {
+  const res = await fetch("/api/contacts/sync");
+  if (!res.ok) return;
+  const st = await res.json();
+  const btn = $("#sync-btn");
+  btn.style.display = st.enabled ? "" : "none";
+  btn.title = "Sync contacts from Google" + (st.synced ? ` (last: ${new Date(st.synced).toLocaleString()})` : "");
+}
+
+async function syncContacts() {
+  const btn = $("#sync-btn");
+  if (btn.classList.contains("spinning")) return;
+  btn.classList.add("spinning");
+  try {
+    const res = await fetch("/api/contacts/sync", { method: "POST" });
+    if (res.status === 401) return showLogin();
+    const st = await res.json();
+    if (!res.ok) {
+      toast(`Sync failed: ${st.error || res.status}`, true);
+      return;
+    }
+    contactList = null; // the new-message search loads the new list
+    toast(`Synced ${st.count} numbers`);
+    loadSyncStatus();
+    loadConversations();
+  } catch (e) {
+    toast("Sync failed: no connection", true);
+  } finally {
+    btn.classList.remove("spinning");
+  }
+}
+
+let toastTimer = null;
+function toast(text, error = false) {
+  const el = $("#toast");
+  el.textContent = text;
+  el.classList.toggle("error", error);
+  el.style.display = "";
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (el.style.display = "none"), error ? 8000 : 3000);
 }
 
 // --- Polling ---
