@@ -11,7 +11,7 @@ Incoming SMS → gammu-smsd RunOnReceive → pushover-notify.sh → Pushover
 - **Send**: inserts into `outbox` table (gammu-smsd picks it up and sends)
 - **Notify**: Pushover push notification on incoming SMS with link to web UI
 - **Contacts**: resolves phone numbers to names via Google Contacts CSV export; search by name or number when you write a new SMS
-- Conversations grouped by phone number. Delete one: swipe left (touch), the trash icon on hover (mouse), or the trash icon in the chat header; the last two ask first
+- Conversations grouped by phone number. Delete one: swipe left (touch; an Undo button shows for 5 s before the server deletes), the trash icon on hover (mouse), or the trash icon in the chat header (both ask first)
 - **Search**: one field for names, numbers and message text (case and diacritics do not matter); a message hit opens the conversation at that message
 - Mobile-first dark UI, installable as PWA
 - Password-protected via session cookie

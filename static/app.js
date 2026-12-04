@@ -66,6 +66,7 @@ function renderConversations(convos, keep = false) {
   const list = $("#conversation-list");
   if (!keep) list.innerHTML = "";
   for (const c of convos) {
+    if (c.number === pendingDelete?.number) continue; // swiped away, undo still possible
     const div = document.createElement("div");
     div.className =
       "conversation-item" + (c.number === currentNumber ? " active" : "");
@@ -124,7 +125,7 @@ function addSwipeToDelete(el, row, number) {
     el.style.transition = "transform 0.25s ease";
     if (currentX < -80) {
       el.style.transform = "translateX(-100%)";
-      await deleteConversation(number);
+      deleteWithUndo(number);
       row.style.transition = "max-height 0.2s ease, opacity 0.2s ease";
       row.style.maxHeight = row.offsetHeight + "px";
       requestAnimationFrame(() => {
@@ -194,7 +195,7 @@ function renderSearch() {
   const q = searchQuery();
   const list = $("#conversation-list");
   list.innerHTML = "";
-  const convos = convosCache.filter((c) => matchConversation(c, q));
+  const convos = convosCache.filter((c) => matchConversation(c, q) && c.number !== pendingDelete?.number);
   if (convos.length) renderConversations(convos, true);
 
   const words = fold(q).split(/\s+/).filter(Boolean);
@@ -281,6 +282,41 @@ function deleteCurrentConversation() {
   if (!currentNumber) return;
   confirmDelete(currentNumber, convosCache.find((c) => c.number === currentNumber)?.name);
 }
+
+// Swipe deletes without asking, so it waits 5 s with an Undo button before
+// the server deletes. A second swipe, or leaving the page, deletes at once.
+let pendingDelete = null;
+
+function deleteWithUndo(number) {
+  flushPendingDelete();
+  if (currentNumber === number) closeChat();
+  pendingDelete = { number, timer: setTimeout(flushPendingDelete, 5000) };
+  toast("Conversation deleted", false, { label: "Undo", run: undoDelete });
+}
+
+function undoDelete() {
+  if (!pendingDelete) return;
+  clearTimeout(pendingDelete.timer);
+  pendingDelete = null;
+  hideToast();
+  if (searchQuery()) renderSearch();
+  else renderConversations(convosCache);
+}
+
+function flushPendingDelete() {
+  if (!pendingDelete) return;
+  const { number, timer } = pendingDelete;
+  clearTimeout(timer);
+  pendingDelete = null;
+  // keepalive: the request survives when the page is closing.
+  fetch(`/api/conversations/${encodeURIComponent(number)}`, { method: "DELETE", keepalive: true })
+    .then(() => loadConversations());
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") flushPendingDelete();
+});
+window.addEventListener("pagehide", flushPendingDelete);
 
 // --- Messages ---
 
@@ -583,13 +619,25 @@ async function syncContacts() {
 }
 
 let toastTimer = null;
-function toast(text, error = false) {
+function toast(text, error = false, action = null) {
   const el = $("#toast");
   el.textContent = text;
+  if (action) {
+    const btn = document.createElement("button");
+    btn.className = "toast-action";
+    btn.textContent = action.label;
+    btn.onclick = action.run;
+    el.appendChild(btn);
+  }
   el.classList.toggle("error", error);
   el.style.display = "";
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (el.style.display = "none"), error ? 8000 : 3000);
+  toastTimer = setTimeout(hideToast, action ? 5000 : error ? 8000 : 3000);
+}
+
+function hideToast() {
+  clearTimeout(toastTimer);
+  $("#toast").style.display = "none";
 }
 
 // --- Polling ---
