@@ -39,14 +39,19 @@ def normalize_phone(number):
 
 
 def load_contacts():
-    """Load Google CSV contacts into a phone→name lookup dict."""
-    contacts = {}
+    """Load the Google CSV export.
+
+    Returns (lookup, entries): lookup maps a normalized number to a name,
+    entries is one {name, number, label} per phone number, sorted by name,
+    for the search in the new-message dialog.
+    """
+    contacts, entries = {}, []
     if not CONTACTS_CSV:
-        return contacts
+        return contacts, entries
     csv_path = os.path.join(os.path.dirname(__file__), CONTACTS_CSV)
     if not os.path.exists(csv_path):
         print(f"Warning: CONTACTS_CSV={CONTACTS_CSV} not found, skipping contact loading")
-        return contacts
+        return contacts, entries
     with open(csv_path, encoding='utf-8') as f:
         for row in csv.DictReader(f):
             # Build display name from first/last or fall back to org
@@ -56,14 +61,20 @@ def load_contacts():
                 name = row.get('Organization Name', '').strip()
             if not name:
                 continue
-            # Check all phone columns
+            # Check all phone columns ("Phone 1 - Value", label in "Phone 1 - Label")
+            seen = set()
             for key in row:
                 if key.startswith('Phone') and key.endswith('Value') and row[key]:
+                    label = (row.get(key[:-len('Value')] + 'Label') or '').lstrip('* ').strip()
                     for num in row[key].split(':::'):
                         normalized = normalize_phone(num.strip())
                         if normalized:
                             contacts[normalized] = name
-    return contacts
+                            if normalized not in seen:
+                                seen.add(normalized)
+                                entries.append({"name": name, "number": normalized, "label": label})
+    entries.sort(key=lambda e: e["name"].casefold())
+    return contacts, entries
 
 
 def write_contacts_tsv(contacts):
@@ -87,7 +98,7 @@ def write_contacts_tsv(contacts):
         print(f"Warning: cannot write {path}: {e}")
 
 
-CONTACTS = load_contacts()
+CONTACTS, CONTACT_LIST = load_contacts()
 write_contacts_tsv(CONTACTS)
 
 
@@ -129,6 +140,12 @@ def login():
         session["authenticated"] = True
         return jsonify({"ok": True})
     return jsonify({"error": "wrong password"}), 401
+
+
+@app.route("/api/contacts")
+@login_required
+def contacts():
+    return jsonify(CONTACT_LIST)
 
 
 @app.route("/api/logout", methods=["POST"])

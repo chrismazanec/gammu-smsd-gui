@@ -61,7 +61,11 @@
   <div id="new-msg-modal" class="modal-overlay" style="display:none" onclick="if(event.target===this)hideNewMessage()">
     <div class="modal">
       <h3>New Message</h3>
-      <input type="tel" id="new-msg-to" placeholder="Phone number (e.g. +1234567890)">
+      <div class="recipient">
+        <input type="text" id="new-msg-to" placeholder="Name or phone number" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <ul id="contact-suggestions" class="suggestions" style="display:none"></ul>
+      </div>
+      <div id="new-msg-to-name" class="recipient-name"></div>
       <textarea id="new-msg-text" placeholder="Message..."></textarea>
       <div class="modal-actions">
         <button class="btn-cancel" onclick="hideNewMessage()">Cancel</button>

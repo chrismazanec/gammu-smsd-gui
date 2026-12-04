@@ -10,7 +10,7 @@ Incoming SMS → gammu-smsd RunOnReceive → pushover-notify.sh → Pushover
 - **Read**: queries `inbox` + `sentitems` tables
 - **Send**: inserts into `outbox` table (gammu-smsd picks it up and sends)
 - **Notify**: Pushover push notification on incoming SMS with link to web UI
-- **Contacts**: resolves phone numbers to names via Google Contacts CSV export
+- **Contacts**: resolves phone numbers to names via Google Contacts CSV export; search by name or number when you write a new SMS
 - Conversations grouped by phone number, swipe left to delete
 - Mobile-first dark UI, installable as PWA
 - Password-protected via session cookie
@@ -207,7 +207,7 @@ Browsers install a PWA and run its service worker only over HTTPS. Put a reverse
 
 ## Contacts
 
-Export your Google Contacts as "Google CSV" and place the file as `contacts.csv` in the project directory (gitignored; `contacts.example.csv` is a sample of the format). The app resolves phone numbers to contact names in the conversation list and chat header.
+Export your Google Contacts as "Google CSV" and place the file as `contacts.csv` in the project directory (gitignored; `contacts.example.csv` is a sample of the format). The app resolves phone numbers to contact names in the conversation list and chat header. In the New Message dialog, type part of a name or at least 3 digits of a number: the app lists matching contacts (case and diacritics do not matter, so "stefan" finds "Štefan"). A contact with more numbers shows each number with its Google label.
 
 At startup the app also writes `contacts.tsv` (number, tab, name) next to the database. `pushover-notify.sh` reads it and puts the sender's name in the notification title. The gammu-smsd side needs no Python for this. Set `CONTACTS_TSV` if the file is not at `/var/lib/gammu/contacts.tsv`.
 

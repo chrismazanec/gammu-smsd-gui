@@ -368,6 +368,57 @@ body {
   resize: vertical;
 }
 
+/* Contact search under the recipient field */
+.recipient {
+  position: relative;
+}
+
+.suggestions {
+  position: absolute;
+  top: calc(100% - 0.5rem);
+  left: 0;
+  right: 0;
+  z-index: 10;
+  list-style: none;
+  max-height: 50vh;
+  overflow-y: auto;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
+}
+
+.suggestions li {
+  display: flex;
+  flex-direction: column;
+  padding: 0.55rem 0.75rem;
+  cursor: pointer;
+}
+
+.suggestions li + li {
+  border-top: 1px solid var(--border);
+}
+
+.suggestions li.active,
+.suggestions li:hover {
+  background: var(--incoming);
+}
+
+.suggestions .s-number {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.recipient-name {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  margin: -0.4rem 0 0.75rem;
+}
+
+.recipient-name:empty {
+  display: none;
+}
+
 .modal-actions {
   display: flex;
   gap: 0.5rem;

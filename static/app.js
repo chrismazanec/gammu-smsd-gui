@@ -220,12 +220,108 @@ function showNewMessage() {
   $("#new-msg-modal").style.display = "";
   $("#new-msg-to").value = "";
   $("#new-msg-text").value = "";
+  $("#new-msg-to-name").textContent = "";
+  hideSuggestions();
+  loadContacts();
   $("#new-msg-to").focus();
 }
 
 function hideNewMessage() {
   $("#new-msg-modal").style.display = "none";
+  hideSuggestions();
 }
+
+// --- Contact search in the new-message dialog ---
+
+let contactList = null;
+let suggestions = [];
+let suggestIndex = -1;
+
+async function loadContacts() {
+  if (contactList) return;
+  const res = await fetch("/api/contacts");
+  if (res.status === 401) return showLogin();
+  if (!res.ok) return;
+  contactList = (await res.json()).map((c) => ({ ...c, key: fold(c.name) }));
+}
+
+// Lowercase, no diacritics: "Štefan" matches "stefan".
+function fold(str) {
+  return str.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+}
+
+function findContacts(query) {
+  if (!contactList) return [];
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  const digits = query.replace(/\D/g, "");
+  const byNumber = digits.length >= 3 && /^[\d\s+()\/-]+$/.test(query);
+  if (!words.length) return [];
+  return contactList
+    .filter((c) =>
+      byNumber
+        ? c.number.replace(/\D/g, "").includes(digits)
+        : words.every((w) => c.key.includes(w))
+    )
+    .slice(0, 8);
+}
+
+function renderSuggestions() {
+  const list = $("#contact-suggestions");
+  if (!suggestions.length) return hideSuggestions();
+  list.innerHTML = suggestions
+    .map(
+      (c, i) => `<li data-i="${i}" class="${i === suggestIndex ? "active" : ""}">
+        <span class="s-name">${esc(c.name)}</span>
+        <span class="s-number">${esc(c.number)}${c.label ? " · " + esc(c.label) : ""}</span>
+      </li>`
+    )
+    .join("");
+  list.style.display = "";
+}
+
+function hideSuggestions() {
+  suggestions = [];
+  suggestIndex = -1;
+  $("#contact-suggestions").style.display = "none";
+}
+
+function pickContact(c) {
+  $("#new-msg-to").value = c.number;
+  $("#new-msg-to-name").textContent = c.label ? `${c.name} · ${c.label}` : c.name;
+  hideSuggestions();
+  $("#new-msg-text").focus();
+}
+
+$("#new-msg-to").addEventListener("input", (e) => {
+  $("#new-msg-to-name").textContent = "";
+  suggestions = findContacts(e.target.value);
+  suggestIndex = suggestions.length ? 0 : -1;
+  renderSuggestions();
+});
+
+$("#new-msg-to").addEventListener("keydown", (e) => {
+  if (!suggestions.length) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const step = e.key === "ArrowDown" ? 1 : -1;
+    suggestIndex = (suggestIndex + step + suggestions.length) % suggestions.length;
+    renderSuggestions();
+  } else if (e.key === "Enter" && suggestIndex >= 0) {
+    e.preventDefault();
+    pickContact(suggestions[suggestIndex]);
+  } else if (e.key === "Escape") {
+    e.stopPropagation();
+    hideSuggestions();
+  }
+});
+
+// pointerdown, not click: it fires before the input loses focus.
+$("#contact-suggestions").addEventListener("pointerdown", (e) => {
+  const li = e.target.closest("li");
+  if (!li) return;
+  e.preventDefault();
+  pickContact(suggestions[Number(li.dataset.i)]);
+});
 
 async function sendNewMessage() {
   const to = $("#new-msg-to").value.trim();
