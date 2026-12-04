@@ -6,6 +6,7 @@
 #   PUSHOVER_USER   - your Pushover user key
 #   PUSHOVER_TOKEN  - your Pushover app token
 #   GAMMU_GUI_URL   - URL to the web UI
+#   CONTACTS_TSV    - sender names, written by the web app (default /var/lib/gammu/contacts.tsv)
 #
 # gammu-smsd provides:
 #   SMS_1_NUMBER - sender phone number
@@ -22,6 +23,18 @@ if [ -z "$PUSHOVER_USER" ] || [ -z "$PUSHOVER_TOKEN" ]; then
 fi
 
 FROM="${SMS_1_NUMBER:-unknown}"
+
+# Sender name from contacts.tsv, which the web app writes next to the database
+# (number<TAB>name, numbers with only digits and +).
+CONTACTS_TSV="${CONTACTS_TSV:-/var/lib/gammu/contacts.tsv}"
+TITLE_FROM="$FROM"
+NUMBER="$(printf '%s' "$FROM" | tr -cd '0-9+')"
+if [ -n "$NUMBER" ] && [ -r "$CONTACTS_TSV" ]; then
+    NAME="$(awk -F '\t' -v n="$NUMBER" '$1 == n { print $2; exit }' "$CONTACTS_TSV")"
+    if [ -n "$NAME" ]; then
+        TITLE_FROM="$NAME ($FROM)"
+    fi
+fi
 # Prefer gammu's reassembled concatenated text, fall back to raw part text
 TEXT="${DECODED_1_TEXT:-${SMS_1_TEXT:-}}"
 
@@ -34,7 +47,7 @@ fi
 curl -s \
     --form-string "token=$PUSHOVER_TOKEN" \
     --form-string "user=$PUSHOVER_USER" \
-    --form-string "title=SMS from $FROM" \
+    --form-string "title=SMS from $TITLE_FROM" \
     --form-string "message=$TEXT" \
     --form-string "url=${GAMMU_GUI_URL}/#$FROM" \
     --form-string "url_title=Open conversation" \

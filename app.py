@@ -66,7 +66,29 @@ def load_contacts():
     return contacts
 
 
+def write_contacts_tsv(contacts):
+    """Write number<TAB>name next to the database for pushover-notify.sh.
+
+    gammu-smsd runs the hook, possibly in another container without Python,
+    so it gets a ready lookup table. Same mode as the database file.
+    """
+    db_dir = os.path.dirname(os.path.abspath(GAMMU_DB_PATH))
+    path = os.path.join(db_dir, "contacts.tsv")
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            for number, name in sorted(contacts.items()):
+                name = re.sub(r"[\t\r\n]+", " ", name)
+                f.write(f"{number}\t{name}\n")
+        if os.path.exists(GAMMU_DB_PATH):
+            os.chmod(tmp, os.stat(GAMMU_DB_PATH).st_mode & 0o666)
+        os.replace(tmp, path)
+    except OSError as e:
+        print(f"Warning: cannot write {path}: {e}")
+
+
 CONTACTS = load_contacts()
+write_contacts_tsv(CONTACTS)
 
 
 def get_db():

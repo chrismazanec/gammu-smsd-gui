@@ -209,7 +209,9 @@ Browsers install a PWA and run its service worker only over HTTPS. Put a reverse
 
 Export your Google Contacts as "Google CSV" and place the file as `contacts.csv` in the project directory (gitignored; `contacts.example.csv` is a sample of the format). The app resolves phone numbers to contact names in the conversation list and chat header.
 
-To update contacts, re-export and replace the file, then restart the service.
+At startup the app also writes `contacts.tsv` (number, tab, name) next to the database. `pushover-notify.sh` reads it and puts the sender's name in the notification title. The gammu-smsd side needs no Python for this. Set `CONTACTS_TSV` if the file is not at `/var/lib/gammu/contacts.tsv`.
+
+To update contacts, re-export and replace the file, then restart the web app. The restart also refreshes `contacts.tsv`.
 
 ## Gammu unicode support
 
