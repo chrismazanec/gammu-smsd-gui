@@ -58,12 +58,13 @@ async function loadConversations() {
     return;
   }
   convosCache = await res.json();
-  renderConversations(convosCache);
+  if (searchQuery()) renderSearch();
+  else renderConversations(convosCache);
 }
 
-function renderConversations(convos) {
+function renderConversations(convos, keep = false) {
   const list = $("#conversation-list");
-  list.innerHTML = "";
+  if (!keep) list.innerHTML = "";
   for (const c of convos) {
     const div = document.createElement("div");
     div.className =
@@ -133,9 +134,133 @@ function addSwipeToDelete(el, row, number) {
   });
 }
 
+// --- Search ---
+// Conversations match by name or number (in the browser, instant); messages
+// match by text (server, /api/search). Case and diacritics do not matter.
+
+let searchHits = [];
+let searchTimer = null;
+let searchSeq = 0;
+
+function searchQuery() {
+  return $("#search").value.trim();
+}
+
+function matchConversation(c, q) {
+  const digits = q.replace(/\D/g, "");
+  if (digits.length >= 3 && /^[\d\s+()\/-]+$/.test(q)) {
+    return c.number.replace(/\D/g, "").includes(digits);
+  }
+  const hay = fold(`${c.name || ""} ${c.number}`);
+  return fold(q).split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
+}
+
+$("#search").addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  if (!searchQuery()) {
+    searchHits = [];
+    renderConversations(convosCache);
+    return;
+  }
+  renderSearch(); // conversations at once, messages after the request
+  searchTimer = setTimeout(loadSearchHits, 250);
+});
+
+$("#search").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.stopPropagation();
+    $("#search").value = "";
+    $("#search").dispatchEvent(new Event("input"));
+    $("#search").blur();
+  }
+});
+
+async function loadSearchHits() {
+  const q = searchQuery();
+  const seq = ++searchSeq;
+  const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+  if (res.status === 401) return showLogin();
+  if (!res.ok || seq !== searchSeq) return; // a newer search is running
+  searchHits = await res.json();
+  if (searchQuery() === q) renderSearch();
+}
+
+function renderSearch() {
+  const q = searchQuery();
+  const list = $("#conversation-list");
+  list.innerHTML = "";
+  const convos = convosCache.filter((c) => matchConversation(c, q));
+  if (convos.length) renderConversations(convos, true);
+
+  const words = fold(q).split(/\s+/).filter(Boolean);
+  if (searchHits.length) {
+    const head = document.createElement("div");
+    head.className = "search-section";
+    head.textContent = "Messages";
+    list.appendChild(head);
+  }
+  for (const h of searchHits) {
+    const div = document.createElement("div");
+    div.className = "conversation-item search-hit";
+    div.onclick = () => openConversation(h.number, h.name, false, h);
+    const arrow = h.direction === "outgoing" ? "↗ " : "";
+    div.innerHTML = `
+      <div class="convo-info">
+        <div class="convo-number">${esc(h.name || h.number)}</div>
+        <div class="hit-text">${arrow}${highlight(snippet(h.text, words), words)}</div>
+      </div>
+      <div class="convo-meta"><div class="convo-time">${formatTime(h.timestamp)}</div></div>
+    `;
+    list.appendChild(div);
+  }
+  if (!convos.length && !searchHits.length) {
+    list.innerHTML = `<div class="search-empty">No results</div>`;
+  }
+}
+
+// Map each folded character back to its position in the original text, so
+// "stefan" can mark "Štefan".
+function foldMap(text) {
+  let folded = "";
+  const pos = [];
+  for (let i = 0; i < text.length; i++) {
+    const f = fold(text[i]);
+    folded += f;
+    for (let k = 0; k < f.length; k++) pos.push(i);
+  }
+  return { folded, pos };
+}
+
+// Start the text shortly before the first match, so it shows in two lines.
+function snippet(text, words) {
+  const { folded, pos } = foldMap(text);
+  const first = Math.min(...words.map((w) => folded.indexOf(w)).filter((i) => i >= 0));
+  if (!isFinite(first) || pos[first] < 40) return text;
+  return "…" + text.slice(text.lastIndexOf(" ", pos[first] - 25) + 1 || pos[first] - 25);
+}
+
+function highlight(text, words) {
+  const { folded, pos } = foldMap(text);
+  const marked = new Array(text.length).fill(false);
+  for (const w of words) {
+    for (let i = folded.indexOf(w); i >= 0; i = folded.indexOf(w, i + 1)) {
+      for (let k = i; k < i + w.length; k++) marked[pos[k]] = true;
+    }
+  }
+  let out = "";
+  for (let i = 0; i < text.length; ) {
+    let j = i;
+    while (j < text.length && marked[j] === marked[i]) j++;
+    const part = esc(text.slice(i, j));
+    out += marked[i] ? `<mark>${part}</mark>` : part;
+    i = j;
+  }
+  return out;
+}
+
 // --- Messages ---
 
-async function openConversation(number, name, fromHistory = false) {
+async function openConversation(number, name, fromHistory = false, focus = null) {
   if (!fromHistory) {
     const url = "#" + encodeURIComponent(number);
     if (history.state?.chat) history.replaceState({ chat: number }, "", url);
@@ -152,14 +277,18 @@ async function openConversation(number, name, fromHistory = false) {
     el.classList.toggle("active", el.querySelector(".convo-number")?.textContent === number);
   });
 
-  await loadMessages();
+  lastMessagesKey = null;
+  $("#messages").innerHTML = "";
+  await loadMessages(focus);
 
   // Mark messages as read
   fetch(`/api/conversations/${encodeURIComponent(number)}/read`, { method: "POST" });
   loadConversations();
 }
 
-async function loadMessages() {
+let lastMessagesKey = null;
+
+async function loadMessages(focus = null) {
   if (!currentNumber) return;
   const res = await fetch(`/api/conversations/${encodeURIComponent(currentNumber)}`);
   if (res.status === 401) {
@@ -167,11 +296,18 @@ async function loadMessages() {
     return;
   }
   const msgs = await res.json();
-  renderMessages(msgs);
+  // Polling: redraw only when something changed, so the scroll position stays.
+  const key = JSON.stringify(msgs);
+  if (key === lastMessagesKey && !focus) return;
+  lastMessagesKey = key;
+  renderMessages(msgs, focus);
 }
 
-function renderMessages(msgs) {
+function renderMessages(msgs, focus = null) {
   const container = $("#messages");
+  const atBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 80;
+  const firstRender = !container.children.length;
+  let focusEl = null;
   container.innerHTML = "";
   let shownUnreadDivider = false;
   for (const m of msgs) {
@@ -186,8 +322,15 @@ function renderMessages(msgs) {
     div.className = `message ${m.direction}`;
     div.innerHTML = `${esc(m.text)}<span class="time">${formatTime(m.timestamp)}</span>`;
     container.appendChild(div);
+    if (focus && m.timestamp === focus.timestamp && m.text === focus.text) focusEl = div;
   }
-  container.scrollTop = container.scrollHeight;
+  if (focusEl) {
+    // Opened from a search hit: show that message.
+    focusEl.scrollIntoView({ block: "center" });
+    focusEl.classList.add("flash");
+  } else if (firstRender || atBottom) {
+    container.scrollTop = container.scrollHeight;
+  }
 }
 
 // Back button, Escape, swipe back: an open chat has its own history entry

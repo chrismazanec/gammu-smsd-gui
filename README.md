@@ -12,6 +12,7 @@ Incoming SMS → gammu-smsd RunOnReceive → pushover-notify.sh → Pushover
 - **Notify**: Pushover push notification on incoming SMS with link to web UI
 - **Contacts**: resolves phone numbers to names via Google Contacts CSV export; search by name or number when you write a new SMS
 - Conversations grouped by phone number, swipe left to delete
+- **Search**: one field for names, numbers and message text (case and diacritics do not matter); a message hit opens the conversation at that message
 - Mobile-first dark UI, installable as PWA
 - Password-protected via session cookie
 

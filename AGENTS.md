@@ -32,6 +32,10 @@ There is no test suite, linter, or build step. `app.py` requires `GAMMU_DB_PATH`
 - **`docker/gammu.Dockerfile`** / **`docker/gui.Dockerfile`** — images for the Docker install (README "Docker"); context is the repo root. Deployments may build them straight from GitHub `main`, so whatever is pushed to `main` ships on the next build.
 - **`gammu-smsd-gui.service`** / **`gammu-smsd.service.d/restart.conf`** — systemd unit for the web app (runs under gunicorn) and a drop-in for gammu-smsd's own auto-restart-on-failure behavior, for the plain (non-Docker) install. Not used in local dev.
 
+### Search
+
+The search field filters `convosCache` by name/number in `app.js` (`matchConversation()`), and `/api/search` returns messages whose text contains every word. Both fold case and diacritics (`fold()` in `app.py` and in `app.js`). `/api/search` and `/api/conversations` share `ALL_MESSAGES_SQL`; the per-conversation query in `conversation_messages()` is the same union filtered by number, so keep the three in step. A hit opens the chat with `focus` (timestamp + text) and `renderMessages()` scrolls to it. `loadMessages()` redraws only when the messages changed, so polling keeps the scroll position.
+
 ### Conversations model
 
 There's no message/conversation table — conversations are synthesized in SQL by `UNION ALL`-ing three gammu tables (`inbox` for incoming, `sentitems` for sent, `outbox`/`outbox_multipart` for pending-not-yet-sent) and grouping by phone number in Python (`conversations()` and `conversation_messages()` in `app.py`). Any change to how messages are listed or ordered likely needs to touch both of those routes symmetrically, plus mirror logic in `app.js`'s renderers.

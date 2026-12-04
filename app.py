@@ -5,6 +5,7 @@ import random
 import re
 import secrets
 import sqlite3
+import unicodedata
 from datetime import timedelta
 from functools import wraps
 
@@ -220,20 +221,15 @@ def logout():
     return jsonify({"ok": True})
 
 
-@app.route("/api/conversations")
-@login_required
-def conversations():
-    db = get_db()
-    try:
-        rows = db.execute("""
-            SELECT number, text, timestamp, direction, unread_count
-            FROM (
+# Every message with its number: incoming from inbox (without the empty
+# continuation parts), sent ones reassembled from sentitems/outbox_multipart,
+# pending ones from outbox. Same shape as in conversation_messages().
+ALL_MESSAGES_SQL = """
                 SELECT
                     SenderNumber AS number,
                     TextDecoded AS text,
                     ReceivingDateTime AS timestamp,
-                    'incoming' AS direction,
-                    0 AS unread_count
+                    'incoming' AS direction
                 FROM inbox
                 WHERE TextDecoded != ''
                 UNION ALL
@@ -245,8 +241,7 @@ def conversations():
                         SELECT TextDecoded, SequencePosition FROM outbox_multipart WHERE ID = s.ID
                     )) AS text,
                     datetime(s.InsertIntoDB, 'localtime') AS timestamp,
-                    'outgoing' AS direction,
-                    0 AS unread_count
+                    'outgoing' AS direction
                 FROM sentitems s
                 WHERE s.SequencePosition = 1
                 UNION ALL
@@ -255,11 +250,26 @@ def conversations():
                     o.TextDecoded || COALESCE((SELECT GROUP_CONCAT(TextDecoded, '' ORDER BY SequencePosition)
                                                FROM outbox_multipart WHERE ID = o.ID), '') AS text,
                     datetime(o.InsertIntoDB, 'localtime') AS timestamp,
-                    'outgoing' AS direction,
-                    0 AS unread_count
+                    'outgoing' AS direction
                 FROM outbox o
                 WHERE NOT EXISTS (SELECT 1 FROM sentitems WHERE ID = o.ID)
-            )
+"""
+
+
+def fold(text):
+    """Lowercase without diacritics, for search: "Štefan" -> "stefan"."""
+    decomposed = unicodedata.normalize("NFD", text or "")
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
+
+
+@app.route("/api/conversations")
+@login_required
+def conversations():
+    db = get_db()
+    try:
+        rows = db.execute(f"""
+            SELECT number, text, timestamp, direction
+            FROM ({ALL_MESSAGES_SQL})
             ORDER BY timestamp DESC, direction DESC
         """).fetchall()
     finally:
@@ -300,6 +310,33 @@ def conversations():
 
     result = sorted(convos.values(), key=lambda c: c["last_time"], reverse=True)
     return jsonify(result)
+
+
+@app.route("/api/search")
+@login_required
+def search():
+    """Messages whose text contains every word of q (case and diacritics
+    ignored), newest first. At most 100."""
+    words = fold(request.args.get("q", "")).split()
+    if not words or sum(map(len, words)) < 2:
+        return jsonify([])
+    db = get_db()
+    try:
+        rows = db.execute(f"""
+            SELECT number, text, timestamp, direction FROM ({ALL_MESSAGES_SQL})
+            ORDER BY timestamp DESC, direction DESC
+        """).fetchall()
+    finally:
+        db.close()
+    names = get_contacts()["lookup"]
+    hits = []
+    for r in rows:
+        text = fold(r["text"])
+        if all(w in text for w in words):
+            hits.append({**dict(r), "name": names.get(normalize_phone(r["number"]), "")})
+            if len(hits) == 100:
+                break
+    return jsonify(hits)
 
 
 @app.route("/api/conversations/<path:number>")
