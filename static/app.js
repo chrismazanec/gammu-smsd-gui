@@ -84,7 +84,13 @@ function renderConversations(convos, keep = false) {
         <div class="convo-time">${time}</div>
         ${c.unread_count ? `<span class="unread-badge">${c.unread_count}</span>` : ""}
       </div>
+      <button class="btn-icon convo-delete" title="Delete conversation"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg></button>
     `;
+    // Mouse users cannot swipe: a delete button shows on hover.
+    div.querySelector(".convo-delete").onclick = (e) => {
+      e.stopPropagation();
+      confirmDelete(c.number, c.name);
+    };
     const row = document.createElement("div");
     row.className = "conversation-row";
     row.innerHTML = `<div class="conversation-delete-bg">Delete</div>`;
@@ -118,8 +124,7 @@ function addSwipeToDelete(el, row, number) {
     el.style.transition = "transform 0.25s ease";
     if (currentX < -80) {
       el.style.transform = "translateX(-100%)";
-      await fetch(`/api/conversations/${encodeURIComponent(number)}`, { method: "DELETE" });
-      if (currentNumber === number) closeChat();
+      await deleteConversation(number);
       row.style.transition = "max-height 0.2s ease, opacity 0.2s ease";
       row.style.maxHeight = row.offsetHeight + "px";
       requestAnimationFrame(() => {
@@ -258,6 +263,25 @@ function highlight(text, words) {
   return out;
 }
 
+// --- Delete ---
+
+async function deleteConversation(number) {
+  const res = await fetch(`/api/conversations/${encodeURIComponent(number)}`, { method: "DELETE" });
+  if (res.status === 401) return showLogin();
+  if (currentNumber === number) closeChat();
+}
+
+async function confirmDelete(number, name) {
+  if (!confirm(`Delete the whole conversation with ${name || number}?`)) return;
+  await deleteConversation(number);
+  await loadConversations();
+}
+
+function deleteCurrentConversation() {
+  if (!currentNumber) return;
+  confirmDelete(currentNumber, convosCache.find((c) => c.number === currentNumber)?.name);
+}
+
 // --- Messages ---
 
 async function openConversation(number, name, fromHistory = false, focus = null) {
@@ -270,6 +294,7 @@ async function openConversation(number, name, fromHistory = false, focus = null)
   const chatArea = $("#chat-area");
   chatArea.classList.add("open");
   $("#chat-number").textContent = name || number;
+  $("#chat-delete").style.display = "";
   $("#compose").style.display = "";
 
   // highlight active
@@ -356,6 +381,7 @@ window.addEventListener("popstate", (e) => {
 
 function closeChatView() {
   currentNumber = null;
+  $("#chat-delete").style.display = "none";
   $("#chat-area").classList.remove("open");
   $("#compose").style.display = "none";
   $("#messages").innerHTML = "";

@@ -342,6 +342,28 @@ body {
   flex: 1;
 }
 
+.chat-delete:hover,
+.convo-delete:hover {
+  color: var(--danger);
+}
+
+.chat-delete svg,
+.convo-delete svg {
+  display: block;
+}
+
+/* Delete button in the list: only for a mouse (touch has swipe). */
+.convo-delete {
+  display: none;
+  margin-left: 0.5rem;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .conversation-item:hover .convo-delete {
+    display: block;
+  }
+}
+
 .messages {
   flex: 1;
   overflow-y: auto;
