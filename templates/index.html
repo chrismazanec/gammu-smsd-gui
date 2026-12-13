@@ -15,8 +15,13 @@
 </head>
 <body>
 
+  <!-- Shown until the server says if the user is logged in -->
+  <div id="boot" class="login-screen"><div class="boot-spinner" aria-label="Loading"></div></div>
+
+  <div id="offline-bar" class="offline-bar" style="display:none" role="status">Server not reachable. Trying again…</div>
+
   <!-- Login -->
-  <div id="login-screen" class="login-screen">
+  <div id="login-screen" class="login-screen" style="display:none">
     <div class="login-box">
       <h1>gammu-smsd-gui</h1>
       <div id="login-error" class="login-error"></div>

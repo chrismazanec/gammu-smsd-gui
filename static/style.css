@@ -614,3 +614,37 @@ body {
     display: block;
   }
 }
+
+/* Start: a quiet spinner until /api/session answers. It shows only after
+   0.4 s, so a fast answer does not flash it. */
+.boot-spinner {
+  width: 28px;
+  height: 28px;
+  border: 3px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  opacity: 0;
+  animation: spin 0.8s linear infinite, boot-fade-in 0.2s ease 0.4s forwards;
+}
+
+@keyframes boot-fade-in {
+  to { opacity: 1; }
+}
+
+/* The server restarts or the network is gone: the page keeps its data. */
+.offline-bar {
+  position: fixed;
+  top: env(safe-area-inset-top);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 300;
+  margin-top: 0.5rem;
+  padding: 0.4rem 0.9rem;
+  border-radius: 999px;
+  background: var(--surface2);
+  border: 1px solid var(--danger);
+  color: var(--text);
+  font-size: 0.85rem;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
+  white-space: nowrap;
+}

@@ -5,34 +5,116 @@ let currentNumber = null;
 let pollTimer = null;
 let convosCache = [];
 
+// --- Server connection ---
+// Only a 401 means "logged out". When the server restarts, the proxy answers
+// 502-504 and a lost network makes fetch fail: the page then keeps what it
+// shows, puts up the "not reachable" bar and tries again until the server is back.
+
+let offline = false;
+let retryTimer = null;
+let retryDelay = 2000;
+
+// The response, or null when the server is not reachable or the user is not
+// logged in (the bar or the login screen then shows).
+async function api(url, opts) {
+  let res;
+  try {
+    res = await fetch(url, opts);
+  } catch (e) {
+    setOffline(true);
+    return null;
+  }
+  if (res.status >= 502 && res.status <= 504) {
+    setOffline(true);
+    return null;
+  }
+  setOffline(false);
+  if (res.status === 401) {
+    showLogin();
+    return null;
+  }
+  return res;
+}
+
+function setOffline(on) {
+  if (on === offline) return;
+  offline = on;
+  $("#offline-bar").style.display = on ? "" : "none";
+  if (on) {
+    retryDelay = 2000;
+    scheduleRetry();
+  } else {
+    clearTimeout(retryTimer);
+  }
+}
+
+function scheduleRetry() {
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(retry, retryDelay);
+  retryDelay = Math.min(retryDelay * 2, 15000);
+}
+
+async function retry() {
+  await checkSession();
+  if (offline) scheduleRetry();
+}
+
+// The phone wakes or the network comes back: try at once.
+window.addEventListener("online", () => offline && retry());
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && offline) retry();
+});
+
+// Ask the server if the user is logged in, then show the app or the login.
+// When the server is not reachable, keep the current screen.
+async function checkSession() {
+  const res = await api("/api/session");
+  if (!res) return;
+  const st = await res.json();
+  if (!st.authenticated) return showLogin();
+  if ($("#app").style.display === "none") return showApp();
+  loadConversations();
+  if (currentNumber) loadMessages();
+}
+
 // --- Auth ---
 
 async function login() {
   const pw = $("#login-password").value;
-  const res = await fetch("/api/login", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ password: pw }),
-  });
-  if (res.ok) {
+  let res;
+  try {
+    res = await fetch("/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: pw }),
+    });
+  } catch (e) {
+    res = null;
+  }
+  if (res?.ok) {
+    $("#login-error").textContent = "";
     showApp();
-  } else {
+  } else if (res?.status === 401) {
     $("#login-error").textContent = "Wrong password";
+  } else {
+    $("#login-error").textContent = "Server not reachable, try again";
   }
 }
 
 async function logout() {
-  await fetch("/api/logout", { method: "POST" });
+  await api("/api/logout", { method: "POST" });
   showLogin();
 }
 
 function showLogin() {
+  $("#boot").style.display = "none";
   $("#login-screen").style.display = "";
   $("#app").style.display = "none";
   stopPolling();
 }
 
 async function showApp() {
+  $("#boot").style.display = "none";
   $("#login-screen").style.display = "none";
   $("#app").style.display = "";
   await loadConversations();
@@ -52,11 +134,8 @@ async function showApp() {
 // --- Conversations ---
 
 async function loadConversations() {
-  const res = await fetch("/api/conversations");
-  if (res.status === 401) {
-    showLogin();
-    return;
-  }
+  const res = await api("/api/conversations");
+  if (!res?.ok) return;
   convosCache = await res.json();
   if (searchQuery()) renderSearch();
   else renderConversations(convosCache);
@@ -184,9 +263,8 @@ $("#search").addEventListener("keydown", (e) => {
 async function loadSearchHits() {
   const q = searchQuery();
   const seq = ++searchSeq;
-  const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
-  if (res.status === 401) return showLogin();
-  if (!res.ok || seq !== searchSeq) return; // a newer search is running
+  const res = await api(`/api/search?q=${encodeURIComponent(q)}`);
+  if (!res?.ok || seq !== searchSeq) return; // a newer search is running
   searchHits = await res.json();
   if (searchQuery() === q) renderSearch();
 }
@@ -267,8 +345,8 @@ function highlight(text, words) {
 // --- Delete ---
 
 async function deleteConversation(number) {
-  const res = await fetch(`/api/conversations/${encodeURIComponent(number)}`, { method: "DELETE" });
-  if (res.status === 401) return showLogin();
+  const res = await api(`/api/conversations/${encodeURIComponent(number)}`, { method: "DELETE" });
+  if (!res?.ok) return toast("Not deleted: server not reachable", true);
   if (currentNumber === number) closeChat();
 }
 
@@ -309,8 +387,11 @@ function flushPendingDelete() {
   clearTimeout(timer);
   pendingDelete = null;
   // keepalive: the request survives when the page is closing.
-  fetch(`/api/conversations/${encodeURIComponent(number)}`, { method: "DELETE", keepalive: true })
-    .then(() => loadConversations());
+  api(`/api/conversations/${encodeURIComponent(number)}`, { method: "DELETE", keepalive: true })
+    .then((res) => {
+      if (!res?.ok) toast("Not deleted: server not reachable", true);
+      loadConversations();
+    });
 }
 
 document.addEventListener("visibilitychange", () => {
@@ -343,7 +424,7 @@ async function openConversation(number, name, fromHistory = false, focus = null)
   await loadMessages(focus);
 
   // Mark messages as read
-  fetch(`/api/conversations/${encodeURIComponent(number)}/read`, { method: "POST" });
+  api(`/api/conversations/${encodeURIComponent(number)}/read`, { method: "POST" });
   loadConversations();
 }
 
@@ -351,11 +432,8 @@ let lastMessagesKey = null;
 
 async function loadMessages(focus = null) {
   if (!currentNumber) return;
-  const res = await fetch(`/api/conversations/${encodeURIComponent(currentNumber)}`);
-  if (res.status === 401) {
-    showLogin();
-    return;
-  }
+  const res = await api(`/api/conversations/${encodeURIComponent(currentNumber)}`);
+  if (!res?.ok) return;
   const msgs = await res.json();
   // Polling: redraw only when something changed, so the scroll position stays.
   const key = JSON.stringify(msgs);
@@ -433,11 +511,17 @@ async function sendReply() {
   if (!text || !currentNumber) return;
 
   input.value = "";
-  await fetch("/api/send", {
+  const res = await api("/api/send", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ to: currentNumber, text }),
   });
+  if (!res?.ok) {
+    // Not sent: give the text back, so nothing is lost.
+    if (!input.value) input.value = text;
+    toast("Not sent: server not reachable", true);
+    return;
+  }
 
   // Reload to show the message once gammu-smsd processes it
   // For immediate feedback, add it optimistically
@@ -473,9 +557,8 @@ let suggestIndex = -1;
 
 async function loadContacts() {
   if (contactList) return;
-  const res = await fetch("/api/contacts");
-  if (res.status === 401) return showLogin();
-  if (!res.ok) return;
+  const res = await api("/api/contacts");
+  if (!res?.ok) return;
   contactList = (await res.json()).map((c) => ({ ...c, key: fold(c.name) }));
 }
 
@@ -562,11 +645,16 @@ async function sendNewMessage() {
   const text = $("#new-msg-text").value.trim();
   if (!to || !text) return;
 
-  await fetch("/api/send", {
+  const res = await api("/api/send", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ to, text }),
   });
+  if (!res?.ok) {
+    // The dialog stays open with the text.
+    toast("Not sent: server not reachable", true);
+    return;
+  }
 
   hideNewMessage();
   // Open that conversation, with the contact name in the header. The name comes
@@ -587,8 +675,8 @@ function contactName(number) {
 // --- Google contacts sync ---
 
 async function loadSyncStatus() {
-  const res = await fetch("/api/contacts/sync");
-  if (!res.ok) return;
+  const res = await api("/api/contacts/sync");
+  if (!res?.ok) return;
   const st = await res.json();
   const btn = $("#sync-btn");
   btn.style.display = st.enabled ? "" : "none";
@@ -600,8 +688,11 @@ async function syncContacts() {
   if (btn.classList.contains("spinning")) return;
   btn.classList.add("spinning");
   try {
-    const res = await fetch("/api/contacts/sync", { method: "POST" });
-    if (res.status === 401) return showLogin();
+    const res = await api("/api/contacts/sync", { method: "POST" });
+    if (!res) {
+      if (offline) toast("Sync failed: server not reachable", true);
+      return;
+    }
     const st = await res.json();
     if (!res.ok) {
       toast(`Sync failed: ${st.error || res.status}`, true);
@@ -645,6 +736,7 @@ function hideToast() {
 function startPolling() {
   stopPolling();
   pollTimer = setInterval(() => {
+    if (offline) return; // the retry loop is on
     loadConversations();
     if (currentNumber) loadMessages();
   }, 15000);
@@ -689,12 +781,6 @@ document.addEventListener("keydown", (e) => {
 
 // --- Init ---
 
-(async function init() {
-  // Check if already logged in
-  const res = await fetch("/api/conversations");
-  if (res.ok) {
-    showApp();
-  } else {
-    showLogin();
-  }
-})();
+// The page starts with neither screen. It shows the login only when the
+// server says so, never because the server is restarting.
+checkSession();

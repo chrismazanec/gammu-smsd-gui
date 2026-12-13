@@ -24,9 +24,16 @@ self.addEventListener("fetch", (e) => {
   e.respondWith(
     fetch(e.request)
       .then((res) => {
-        if (res.ok && !url.pathname.startsWith("/api/")) {
+        if (url.pathname.startsWith("/api/")) return res;
+        if (res.ok) {
           const copy = res.clone();
           caches.open(CACHE).then((c) => c.put(e.request, copy));
+          return res;
+        }
+        // The proxy answers 502-504 while the server restarts: show the
+        // cached page, which then waits for the server (app.js, api()).
+        if (res.status >= 502 && res.status <= 504) {
+          return caches.match(e.request).then((cached) => cached || res);
         }
         return res;
       })

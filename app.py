@@ -159,10 +159,20 @@ def get_db():
     return conn
 
 
+def session_problem():
+    """Why the request has no valid login, for the log. Never logs the cookie."""
+    if app.config["SESSION_COOKIE_NAME"] not in request.cookies:
+        return "no session cookie"
+    if not session:
+        return "session cookie not valid (other SECRET_KEY, or changed)"
+    return "session cookie valid, but not logged in"
+
+
 def login_required(f):
     @wraps(f)
     def decorated(*args, **kwargs):
         if not session.get("authenticated"):
+            print(f"401 {request.method} {request.path}: {session_problem()}", flush=True)
             return jsonify({"error": "unauthorized"}), 401
         return f(*args, **kwargs)
     return decorated
@@ -189,7 +199,18 @@ def login():
         session.permanent = True
         session["authenticated"] = True
         return jsonify({"ok": True})
+    print("Login refused: wrong password", flush=True)
     return jsonify({"error": "wrong password"}), 401
+
+
+@app.route("/api/session")
+def session_status():
+    """The page asks this at start. It always answers 200, so the page can
+    tell "not logged in" from "server not reachable" (a proxy error)."""
+    if not session.get("authenticated"):
+        print(f"Session check: {session_problem()}", flush=True)
+        return jsonify({"authenticated": False})
+    return jsonify({"authenticated": True})
 
 
 @app.route("/api/contacts")
