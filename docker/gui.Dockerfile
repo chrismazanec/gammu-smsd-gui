@@ -17,4 +17,6 @@ COPY templates templates
 
 ENV PYTHONUNBUFFERED=1
 EXPOSE 5001
-CMD ["gunicorn", "-b", "0.0.0.0:5001", "--access-logfile", "-", "app:app"]
+# No control socket: the app does not use it, and gunicorn 27 would try to
+# make it in $HOME (/), which this user cannot write.
+CMD ["gunicorn", "-b", "0.0.0.0:5001", "--access-logfile", "-", "--no-control-socket", "app:app"]
