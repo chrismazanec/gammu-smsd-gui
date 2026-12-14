@@ -7,6 +7,7 @@
 #   PUSHOVER_TOKEN  - your Pushover app token
 #   GAMMU_GUI_URL   - URL to the web UI
 #   CONTACTS_TSV    - sender names, written by the web app (default /var/lib/gammu/contacts.tsv)
+#   PUSHOVER_SHOW_SENDER - 1: put the sender (name or number) into the title, not the text.
 #   PUSHOVER_SHOW_TEXT - 1: put the sender and the text into the notification.
 #                     Default: Pushover gets only "New SMS" and a link with the inbox ID.
 #
@@ -52,9 +53,12 @@ if [ "$PUSHOVER_SHOW_TEXT" = "1" ]; then
     MESSAGE="$TEXT"
     URL="${GAMMU_GUI_URL}/#$FROM"
 else
-    # Private: Pushover sees no number, no name and no text. The link has only
-    # the inbox ID; the app looks up the conversation after login.
+    # Private: Pushover sees no text (and no sender unless PUSHOVER_SHOW_SENDER=1).
+    # The link has only the inbox ID; the app looks up the conversation after login.
     TITLE="SMS"
+    if [ "$PUSHOVER_SHOW_SENDER" = "1" ]; then
+        TITLE="SMS from $TITLE_FROM"
+    fi
     MESSAGE="New SMS"
     URL="${GAMMU_GUI_URL}/"
     if [[ "$1" =~ ^[0-9]+$ ]]; then

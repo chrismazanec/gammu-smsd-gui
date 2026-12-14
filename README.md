@@ -9,7 +9,7 @@ Incoming SMS → gammu-smsd RunOnReceive → pushover-notify.sh → Pushover
 
 - **Read**: queries `inbox` + `sentitems` tables
 - **Send**: inserts into `outbox` table (gammu-smsd picks it up and sends)
-- **Notify**: Pushover push notification on incoming SMS. By default Pushover gets only "New SMS" and a link with the inbox ID, never the number, the name or the text. The link opens the conversation after login. Set `PUSHOVER_SHOW_TEXT=1` to put the sender and the text into the notification
+- **Notify**: Pushover push notification on incoming SMS. By default Pushover gets only "New SMS" and a link with the inbox ID, never the number, the name or the text. The link opens the conversation after login. Set `PUSHOVER_SHOW_SENDER=1` to put the sender (contact name or number) into the title, or `PUSHOVER_SHOW_TEXT=1` to put the sender and the text into the notification
 - **Contacts**: resolves phone numbers to names via Google Contacts CSV export; search by name or number when you write a new SMS
 - Conversations grouped by phone number. Delete one: swipe left (touch; an Undo button shows for 5 s before the server deletes), the trash icon on hover (mouse), or the trash icon in the chat header (both ask first)
 - **Search**: one field for names, numbers and message text (case and diacritics do not matter); a message hit opens the conversation at that message
@@ -208,7 +208,7 @@ Browsers install a PWA and run its service worker only over HTTPS. Put a reverse
 
 ## Contacts
 
-The app shows contact names in the conversation list, in the chat header and, with `PUSHOVER_SHOW_TEXT=1`, in the Pushover title. In the New Message dialog, type part of a name or at least 3 digits of a number: the app lists matching contacts (case and diacritics do not matter, so "stefan" finds "Štefan"). A contact with more numbers shows each number with its Google label.
+The app shows contact names in the conversation list, in the chat header and, with `PUSHOVER_SHOW_SENDER=1` or `PUSHOVER_SHOW_TEXT=1`, in the Pushover title. In the New Message dialog, type part of a name or at least 3 digits of a number: the app lists matching contacts (case and diacritics do not matter, so "stefan" finds "Štefan"). A contact with more numbers shows each number with its Google label.
 
 The contacts come from one of two sources:
 
