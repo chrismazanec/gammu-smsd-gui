@@ -7,10 +7,13 @@
 #   PUSHOVER_TOKEN  - your Pushover app token
 #   GAMMU_GUI_URL   - URL to the web UI
 #   CONTACTS_TSV    - sender names, written by the web app (default /var/lib/gammu/contacts.tsv)
+#   PUSHOVER_SHOW_TEXT - 1: put the sender and the text into the notification.
+#                     Default: Pushover gets only "New SMS" and a link with the inbox ID.
 #
 # gammu-smsd provides:
 #   SMS_1_NUMBER - sender phone number
 #   SMS_1_TEXT   - message text
+#   $1           - inbox ID of the received message (SQL backends)
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 if [ -f "$SCRIPT_DIR/.env" ]; then
@@ -44,11 +47,26 @@ if [ -z "$TEXT" ]; then
     exit 0
 fi
 
+if [ "$PUSHOVER_SHOW_TEXT" = "1" ]; then
+    TITLE="SMS from $TITLE_FROM"
+    MESSAGE="$TEXT"
+    URL="${GAMMU_GUI_URL}/#$FROM"
+else
+    # Private: Pushover sees no number, no name and no text. The link has only
+    # the inbox ID; the app looks up the conversation after login.
+    TITLE="SMS"
+    MESSAGE="New SMS"
+    URL="${GAMMU_GUI_URL}/"
+    if [[ "$1" =~ ^[0-9]+$ ]]; then
+        URL="${GAMMU_GUI_URL}/#sms-$1"
+    fi
+fi
+
 curl -s \
     --form-string "token=$PUSHOVER_TOKEN" \
     --form-string "user=$PUSHOVER_USER" \
-    --form-string "title=SMS from $TITLE_FROM" \
-    --form-string "message=$TEXT" \
-    --form-string "url=${GAMMU_GUI_URL}/#$FROM" \
+    --form-string "title=$TITLE" \
+    --form-string "message=$MESSAGE" \
+    --form-string "url=$URL" \
     --form-string "url_title=Open conversation" \
     https://api.pushover.net/1/messages.json > /dev/null

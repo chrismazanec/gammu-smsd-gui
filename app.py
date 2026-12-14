@@ -360,6 +360,20 @@ def search():
     return jsonify(hits)
 
 
+@app.route("/api/inbox/<int:sms_id>")
+@login_required
+def inbox_sender(sms_id):
+    """Sender of one inbox message: the Pushover link has only the ID."""
+    db = get_db()
+    try:
+        row = db.execute("SELECT SenderNumber FROM inbox WHERE ID = ?", (sms_id,)).fetchone()
+    finally:
+        db.close()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    return jsonify({"number": row["SenderNumber"]})
+
+
 @app.route("/api/conversations/<path:number>")
 @login_required
 def conversation_messages(number):

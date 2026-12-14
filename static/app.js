@@ -121,13 +121,21 @@ async function showApp() {
   startPolling();
   loadSyncStatus();
 
-  // Open conversation from URL hash (e.g. #%2B1234567890)
-  const hash = decodeURIComponent(window.location.hash.slice(1));
+  // Open conversation from URL hash: #%2B1234567890, or #sms-<inbox ID>
+  // from the Pushover link, which carries no number.
+  let hash = decodeURIComponent(window.location.hash.slice(1));
   if (hash) {
     // Put the list under the chat, so back goes to the list.
     history.replaceState(null, "", location.pathname + location.search);
-    const convo = convosCache.find(c => c.number === hash);
-    openConversation(hash, convo?.name);
+    const id = hash.match(/^sms-(\d+)$/)?.[1];
+    if (id) {
+      const res = await api(`/api/inbox/${id}`);
+      hash = res?.ok ? (await res.json()).number : "";
+    }
+    if (hash) {
+      const convo = convosCache.find(c => c.number === hash);
+      openConversation(hash, convo?.name);
+    }
   }
 }
 
