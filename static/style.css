@@ -762,3 +762,61 @@ body {
 .rule-hint {
   margin-bottom: 1rem;
 }
+
+.rule-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+}
+
+.rule-title h3 {
+  margin-bottom: 0;
+}
+
+#rule-help-btn.on {
+  color: var(--accent);
+}
+
+.rule-help {
+  background: var(--bg);
+  border-radius: 8px;
+  padding: 0.75rem;
+  margin-bottom: 0.75rem;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.rule-help h4 {
+  color: var(--text);
+  font-size: 0.8rem;
+  margin: 0.6rem 0 0.25rem;
+}
+
+.rule-help ul {
+  list-style: none;
+}
+
+.rule-help li {
+  padding: 0.15rem 0;
+}
+
+.rule-help code {
+  background: var(--surface2);
+  border-radius: 4px;
+  color: var(--text);
+  padding: 0.1rem 0.3rem;
+}
+
+.rule-help code[data-field] {
+  cursor: pointer;
+}
+
+.rule-help code[data-field]:hover {
+  background: var(--accent);
+  color: #fff;
+}
+
+.rule-signs {
+  line-height: 1.9;
+}

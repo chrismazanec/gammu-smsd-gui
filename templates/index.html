@@ -94,11 +94,35 @@
   <!-- Spam rules modal -->
   <div id="spam-rules-modal" class="modal-overlay" style="display:none" onclick="if(event.target===this)hideSpamRules()">
     <div class="modal modal-rules">
-      <h3>Spam rules</h3>
+      <div class="rule-title">
+        <h3>Spam rules</h3>
+        <button class="btn-icon" id="rule-help-btn" onclick="toggleRuleHelp()" title="Examples" aria-expanded="false">&#9432;</button>
+      </div>
       <div id="spam-rules-list" class="rules-list"></div>
       <input type="text" id="rule-from" placeholder="Sender: number, name or /regex/" autocomplete="off" autocapitalize="off" spellcheck="false">
       <input type="text" id="rule-text" placeholder="Text: words or /regex/" autocomplete="off" autocapitalize="off" spellcheck="false">
       <div id="rule-preview" class="rule-preview"></div>
+      <div id="rule-help" class="rule-help" style="display:none">
+        <p>Plain text needs no special signs. Put a regex between two slashes. Tap an example to try it: the line under the fields shows what it matches.</p>
+        <h4>Sender</h4>
+        <ul>
+          <li><code data-field="from">+421900123456</code> one number</li>
+          <li><code data-field="from">InfoSMS</code> one sender name, the whole name</li>
+          <li><code data-field="from">/^promo/</code> each name that starts with "promo"</li>
+          <li><code data-field="from">/^\+234/</code> each number from one country code</li>
+          <li><code data-field="from">/[a-z]/</code> each sender that is a name, not a number</li>
+        </ul>
+        <h4>Text</h4>
+        <ul>
+          <li><code data-field="text">výhra</code> the message contains this</li>
+          <li><code data-field="text">/bit\.ly|tinyurl/</code> one or the other</li>
+          <li><code data-field="text">/free ?spin/</code> "freespin" or "free spin"</li>
+          <li><code data-field="text">/balik.{0,40}clo/</code> both words, at most 40 characters between</li>
+          <li><code data-field="text">/\d{4,} ?(eur|€)/</code> a number with 4 or more digits, then EUR</li>
+        </ul>
+        <h4>Regex signs</h4>
+        <p class="rule-signs"><code>|</code> or &nbsp; <code>^</code> start &nbsp; <code>$</code> end &nbsp; <code>.</code> any character &nbsp; <code>\.</code> a dot &nbsp; <code>?</code> optional &nbsp; <code>\d</code> a digit &nbsp; <code>.{0,40}</code> up to 40 characters &nbsp; <code>(a|b)</code> group</p>
+      </div>
       <p class="rule-hint">Fill one field or both. With both, both must match. Case and accents do not matter. Contacts are never spam.</p>
       <div class="modal-actions">
         <button class="btn-cancel" onclick="hideSpamRules()">Close</button>

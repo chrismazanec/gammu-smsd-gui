@@ -604,9 +604,25 @@ async function showSpamRules() {
   $("#rule-from").value = "";
   $("#rule-text").value = "";
   setRulePreview("");
+  toggleRuleHelp(false);
   const res = await api("/api/spam/rules");
   if (res?.ok) renderSpamRules(await res.json());
 }
+
+function toggleRuleHelp(show = $("#rule-help").style.display === "none") {
+  $("#rule-help").style.display = show ? "" : "none";
+  $("#rule-help-btn").setAttribute("aria-expanded", show);
+  $("#rule-help-btn").classList.toggle("on", show);
+}
+
+// An example in the help goes into its field, and the preview counts it.
+$("#rule-help").addEventListener("click", (e) => {
+  const code = e.target.closest("code[data-field]");
+  if (!code) return;
+  const input = $(code.dataset.field === "from" ? "#rule-from" : "#rule-text");
+  input.value = code.textContent;
+  previewSpamRule();
+});
 
 function hideSpamRules() {
   $("#spam-rules-modal").style.display = "none";
