@@ -1,0 +1,12 @@
+{
+ "rules": [
+  {"id": "ex000001", "from": "", "text": "/bit\\.ly|tinyurl|cutt\\.ly|is\\.gd|t\\.ly\\//"},
+  {"id": "ex000002", "from": "", "text": "/kasino|casino|free ?spin|bonus.{0,20}vklad/"},
+  {"id": "ex000003", "from": "", "text": "/vyhrali ste|vyherca|vasa vyhra/"},
+  {"id": "ex000004", "from": "", "text": "/pozick|uver bez/"},
+  {"id": "ex000005", "from": "", "text": "/balik.{0,40}(clo|doplat|adres)/"},
+  {"id": "ex000006", "from": "/^(promo|akcia|info ?sms)/", "text": "/zlava|vypredaj|stop na/"},
+  {"id": "ex000007", "from": "+421900000000", "text": ""}
+ ],
+ "allow": []
+}

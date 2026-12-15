@@ -118,6 +118,13 @@ c.execute("INSERT INTO inbox (ReceivingDateTime, SenderNumber, TextDecoded, Proc
 # --- Delivery / no contact (+15557778888) ---
 c.execute("INSERT INTO inbox (ReceivingDateTime, SenderNumber, TextDecoded, Processed) VALUES ('2026-02-18 14:22:00', '+15557778888', 'Your package has been delivered. Tracking: 1Z999AA10123456784', 'true')")
 
+# --- Spam samples, to try the spam rules: a sender with a name, a number with
+# a link shortener, and a sender with one normal and one spam message ---
+c.execute("INSERT INTO inbox (ReceivingDateTime, SenderNumber, TextDecoded, Processed) VALUES ('2026-02-18 17:00:00', 'WinPrize', 'Gratulujeme! Vyhrali ste 500 EUR. Výhru si prevezmite tu: http://bit.ly/x1', 'false')")
+c.execute("INSERT INTO inbox (ReceivingDateTime, SenderNumber, TextDecoded, Processed) VALUES ('2026-02-19 07:10:00', '+15556660000', 'Casino bonus: 100 free spins today only https://tinyurl.com/abc', 'false')")
+c.execute("INSERT INTO inbox (ReceivingDateTime, SenderNumber, TextDecoded, Processed) VALUES ('2026-02-18 08:00:00', 'ShopInfo', 'Your order 4411 is ready for pickup.', 'true')")
+c.execute("INSERT INTO inbox (ReceivingDateTime, SenderNumber, TextDecoded, Processed) VALUES ('2026-02-19 08:00:00', 'ShopInfo', 'SALE -50% only this weekend! Reply STOP to unsubscribe.', 'false')")
+
 conn.commit()
 conn.close()
 print(f"Created {DB_PATH} with sample data")

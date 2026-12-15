@@ -7,6 +7,7 @@
 #   PUSHOVER_TOKEN  - your Pushover app token
 #   GAMMU_GUI_URL   - URL to the web UI
 #   CONTACTS_TSV    - sender names, written by the web app (default /var/lib/gammu/contacts.tsv)
+#   SPAM_RULES      - spam rules, written by the web app (default /var/lib/gammu/spam-rules.json)
 #   PUSHOVER_SHOW_SENDER - 1: put the sender (name or number) into the title, not the text.
 #   PUSHOVER_SHOW_TEXT - 1: put the sender and the text into the notification.
 #                     Default: Pushover gets only "New SMS" and a link with the inbox ID.
@@ -45,6 +46,15 @@ TEXT="${DECODED_1_TEXT:-${SMS_1_TEXT:-}}"
 # Skip empty continuation parts of multipart SMS (gammu calls this script once per part;
 # only the first carries the reassembled text, the rest arrive with empty body)
 if [ -z "$TEXT" ]; then
+    exit 0
+fi
+
+# No notification for spam. spam.py next to this script decides with the rules
+# of the web app; a contact is never spam. Without python3, without spam.py or
+# without rules, nothing is spam and the notification goes out.
+SPAM_RULES="${SPAM_RULES:-/var/lib/gammu/spam-rules.json}"
+if [ -z "$NAME" ] && [ -r "$SPAM_RULES" ] \
+    && python3 "$SCRIPT_DIR/spam.py" check "$SPAM_RULES" "$FROM" "$TEXT" 2>/dev/null; then
     exit 0
 fi
 

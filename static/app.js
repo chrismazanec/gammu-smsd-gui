@@ -4,6 +4,13 @@ const $$ = (sel) => document.querySelectorAll(sel);
 let currentNumber = null;
 let pollTimer = null;
 let convosCache = [];
+// The Spam folder is a second list: the same requests with ?spam=1.
+let spamView = false;
+let spamInfo = { conversations: 0, unread: 0 };
+
+function viewQuery(sep) {
+  return spamView ? sep + "spam=1" : "";
+}
 
 // --- Server connection ---
 // Only a 401 means "logged out". When the server restarts, the proxy answers
@@ -124,7 +131,10 @@ async function showApp() {
   // Open conversation from URL hash: #%2B1234567890, or #sms-<inbox ID>
   // from the Pushover link, which carries no number.
   let hash = decodeURIComponent(window.location.hash.slice(1));
-  if (hash) {
+  if (hash === "spam") {
+    // A reload in the Spam folder starts in Messages.
+    history.replaceState(null, "", location.pathname + location.search);
+  } else if (hash) {
     // Put the list under the chat, so back goes to the list.
     history.replaceState(null, "", location.pathname + location.search);
     const id = hash.match(/^sms-(\d+)$/)?.[1];
@@ -142,9 +152,15 @@ async function showApp() {
 // --- Conversations ---
 
 async function loadConversations() {
-  const res = await api("/api/conversations");
-  if (!res?.ok) return;
-  convosCache = await res.json();
+  const view = spamView;
+  const res = await api("/api/conversations" + viewQuery("?"));
+  if (!res?.ok || view !== spamView) return; // the folder changed meanwhile
+  const data = await res.json();
+  convosCache = data.conversations;
+  spamInfo = data.spam;
+  const btn = $("#spam-btn");
+  btn.classList.toggle("has-unread", spamInfo.unread > 0);
+  btn.title = spamInfo.conversations ? `Spam (${spamInfo.conversations})` : "Spam";
   if (searchQuery()) renderSearch();
   else renderConversations(convosCache);
 }
@@ -152,6 +168,9 @@ async function loadConversations() {
 function renderConversations(convos, keep = false) {
   const list = $("#conversation-list");
   if (!keep) list.innerHTML = "";
+  if (!keep && spamView && !convos.length) {
+    list.innerHTML = `<div class="search-empty">No spam</div>`;
+  }
   for (const c of convos) {
     if (c.number === pendingDelete?.number) continue; // swiped away, undo still possible
     const div = document.createElement("div");
@@ -271,7 +290,7 @@ $("#search").addEventListener("keydown", (e) => {
 async function loadSearchHits() {
   const q = searchQuery();
   const seq = ++searchSeq;
-  const res = await api(`/api/search?q=${encodeURIComponent(q)}`);
+  const res = await api(`/api/search?q=${encodeURIComponent(q)}${viewQuery("&")}`);
   if (!res?.ok || seq !== searchSeq) return; // a newer search is running
   searchHits = await res.json();
   if (searchQuery() === q) renderSearch();
@@ -353,7 +372,7 @@ function highlight(text, words) {
 // --- Delete ---
 
 async function deleteConversation(number) {
-  const res = await api(`/api/conversations/${encodeURIComponent(number)}`, { method: "DELETE" });
+  const res = await api(`/api/conversations/${encodeURIComponent(number)}${viewQuery("?")}`, { method: "DELETE" });
   if (!res?.ok) return toast("Not deleted: server not reachable", true);
   if (currentNumber === number) closeChat();
 }
@@ -376,7 +395,7 @@ let pendingDelete = null;
 function deleteWithUndo(number) {
   flushPendingDelete();
   if (currentNumber === number) closeChat();
-  pendingDelete = { number, timer: setTimeout(flushPendingDelete, 5000) };
+  pendingDelete = { number, query: viewQuery("?"), timer: setTimeout(flushPendingDelete, 5000) };
   toast("Conversation deleted", false, { label: "Undo", run: undoDelete });
 }
 
@@ -391,11 +410,11 @@ function undoDelete() {
 
 function flushPendingDelete() {
   if (!pendingDelete) return;
-  const { number, timer } = pendingDelete;
+  const { number, query, timer } = pendingDelete;
   clearTimeout(timer);
   pendingDelete = null;
   // keepalive: the request survives when the page is closing.
-  api(`/api/conversations/${encodeURIComponent(number)}`, { method: "DELETE", keepalive: true })
+  api(`/api/conversations/${encodeURIComponent(number)}${query}`, { method: "DELETE", keepalive: true })
     .then((res) => {
       if (!res?.ok) toast("Not deleted: server not reachable", true);
       loadConversations();
@@ -412,15 +431,19 @@ window.addEventListener("pagehide", flushPendingDelete);
 async function openConversation(number, name, fromHistory = false, focus = null) {
   if (!fromHistory) {
     const url = "#" + encodeURIComponent(number);
-    if (history.state?.chat) history.replaceState({ chat: number }, "", url);
-    else history.pushState({ chat: number }, "", url);
+    const state = { chat: number, spam: spamView };
+    if (history.state?.chat) history.replaceState(state, "", url);
+    else history.pushState(state, "", url);
   }
   currentNumber = number;
   const chatArea = $("#chat-area");
   chatArea.classList.add("open");
   $("#chat-number").textContent = name || number;
   $("#chat-delete").style.display = "";
-  $("#compose").style.display = "";
+  // A contact is never spam, so it has no Block button. No reply from Spam.
+  $("#chat-block").style.display = !spamView && !name ? "" : "none";
+  $("#chat-notspam").style.display = spamView ? "" : "none";
+  $("#compose").style.display = spamView ? "none" : "";
 
   // highlight active
   $$(".conversation-item").forEach((el, i) => {
@@ -432,7 +455,7 @@ async function openConversation(number, name, fromHistory = false, focus = null)
   await loadMessages(focus);
 
   // Mark messages as read
-  api(`/api/conversations/${encodeURIComponent(number)}/read`, { method: "POST" });
+  api(`/api/conversations/${encodeURIComponent(number)}/read${viewQuery("?")}`, { method: "POST" });
   loadConversations();
 }
 
@@ -440,7 +463,7 @@ let lastMessagesKey = null;
 
 async function loadMessages(focus = null) {
   if (!currentNumber) return;
-  const res = await api(`/api/conversations/${encodeURIComponent(currentNumber)}`);
+  const res = await api(`/api/conversations/${encodeURIComponent(currentNumber)}${viewQuery("?")}`);
   if (!res?.ok) return;
   const msgs = await res.json();
   // Polling: redraw only when something changed, so the scroll position stays.
@@ -493,6 +516,7 @@ function closeChat() {
 
 window.addEventListener("popstate", (e) => {
   const number = e.state?.chat;
+  if (!!e.state?.spam !== spamView) setSpamView(!!e.state?.spam);
   if (number) {
     const convo = convosCache.find((c) => c.number === number);
     openConversation(number, convo?.name, true);
@@ -504,11 +528,179 @@ window.addEventListener("popstate", (e) => {
 function closeChatView() {
   currentNumber = null;
   $("#chat-delete").style.display = "none";
+  $("#chat-block").style.display = "none";
+  $("#chat-notspam").style.display = "none";
   $("#chat-area").classList.remove("open");
   $("#compose").style.display = "none";
   $("#messages").innerHTML = "";
   $("#chat-number").textContent = "";
   $$(".conversation-item").forEach((el) => el.classList.remove("active"));
+}
+
+// --- Spam ---
+// Rules on the server decide which incoming messages are spam (spam.py). The
+// Spam folder has its own history entry (#spam), like an open chat.
+
+function setSpamView(on) {
+  spamView = on;
+  $(".sidebar").classList.toggle("spam", on);
+  $("#sidebar-title").textContent = on ? "Spam" : "Messages";
+  $("#search").value = "";
+  searchHits = [];
+  convosCache = [];
+  $("#conversation-list").innerHTML = "";
+  loadConversations();
+}
+
+function enterSpam() {
+  flushPendingDelete();
+  history.pushState({ spam: true }, "", "#spam");
+  if (currentNumber) closeChatView();
+  setSpamView(true);
+}
+
+function leaveSpam() {
+  flushPendingDelete();
+  // An open spam chat is one more history entry on top of the folder.
+  if (history.state?.spam) history.go(history.state.chat ? -2 : -1);
+  else setSpamView(false);
+}
+
+function postJson(url, body, method = "POST") {
+  return api(url, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+async function blockCurrentSender() {
+  const number = currentNumber;
+  if (!number || !confirm(`Move all messages from ${number} to Spam? You get no notification for them.`)) return;
+  const res = await postJson("/api/spam/rules", { from: number });
+  if (!res?.ok) return toast("Not blocked: server not reachable", true);
+  toast("Sender blocked");
+  closeChat();
+  loadConversations();
+}
+
+async function notSpamCurrent() {
+  const number = currentNumber;
+  if (!number) return;
+  const res = await postJson("/api/spam/allow", { sender: number });
+  if (!res?.ok) return toast("Not moved: server not reachable", true);
+  toast("Moved to Messages");
+  closeChat();
+  loadConversations();
+}
+
+// Rules dialog
+
+let rulePreviewTimer = null;
+let rulePreviewSeq = 0;
+
+async function showSpamRules() {
+  $("#spam-rules-modal").style.display = "";
+  $("#rule-from").value = "";
+  $("#rule-text").value = "";
+  setRulePreview("");
+  const res = await api("/api/spam/rules");
+  if (res?.ok) renderSpamRules(await res.json());
+}
+
+function hideSpamRules() {
+  $("#spam-rules-modal").style.display = "none";
+}
+
+function renderSpamRules(data) {
+  const list = $("#spam-rules-list");
+  list.innerHTML = "";
+  if (!data.rules.length && !data.allow.length) {
+    list.innerHTML = `<div class="rule-empty">No rules yet</div>`;
+  }
+  for (const r of data.rules) {
+    const row = document.createElement("div");
+    row.className = "rule-row";
+    const conds = [];
+    if (r.from) conds.push(`<span class="rule-label">from</span> <code>${esc(r.from)}</code>`);
+    if (r.text) conds.push(`<span class="rule-label">text</span> <code>${esc(r.text)}</code>`);
+    row.innerHTML = `
+      <div class="rule-cond">${conds.join(` <span class="rule-label">and</span> `)}</div>
+      <span class="rule-count" title="Stored messages that this rule matches">${r.matches}</span>
+      <button class="btn-icon" title="Delete rule">&times;</button>
+    `;
+    row.querySelector("button").onclick = () => changeSpamRules(`/api/spam/rules/${r.id}`, null, "DELETE");
+    list.appendChild(row);
+  }
+  if (data.allow.length) {
+    const head = document.createElement("div");
+    head.className = "rule-section";
+    head.textContent = "Never spam";
+    list.appendChild(head);
+  }
+  for (const sender of data.allow) {
+    const row = document.createElement("div");
+    row.className = "rule-row";
+    row.innerHTML = `
+      <div class="rule-cond"><code>${esc(sender)}</code></div>
+      <button class="btn-icon" title="Remove">&times;</button>
+    `;
+    row.querySelector("button").onclick = () => changeSpamRules("/api/spam/allow", { sender }, "DELETE");
+    list.appendChild(row);
+  }
+}
+
+// One change of the rules: the server answers with the new list.
+async function changeSpamRules(url, body, method) {
+  const res = body ? await postJson(url, body, method) : await api(url, { method });
+  if (!res) return toast("Not saved: server not reachable", true);
+  const data = await res.json();
+  if (!res.ok) {
+    setRulePreview(data.error || "Not saved", true);
+    return false;
+  }
+  renderSpamRules(data);
+  loadConversations();
+  if (currentNumber) loadMessages();
+  return true;
+}
+
+async function addSpamRule() {
+  const rule = { from: $("#rule-from").value.trim(), text: $("#rule-text").value.trim() };
+  if (!rule.from && !rule.text) return;
+  if (await changeSpamRules("/api/spam/rules", rule, "POST")) {
+    $("#rule-from").value = "";
+    $("#rule-text").value = "";
+    setRulePreview("");
+  }
+}
+
+function setRulePreview(html, error = false) {
+  const el = $("#rule-preview");
+  el.innerHTML = html;
+  el.classList.toggle("error", error);
+}
+
+// Show what the typed rule would catch, before it is saved.
+async function previewSpamRule() {
+  const rule = { from: $("#rule-from").value.trim(), text: $("#rule-text").value.trim(), preview: true };
+  const seq = ++rulePreviewSeq;
+  if (!rule.from && !rule.text) return setRulePreview("");
+  const res = await postJson("/api/spam/rules", rule);
+  if (!res || seq !== rulePreviewSeq) return;
+  const data = await res.json();
+  if (!res.ok) return setRulePreview(esc(data.error || "Not valid"), true);
+  const samples = data.samples
+    .map((m) => `<div class="rule-sample"><b>${esc(m.number)}</b> ${esc(m.text)}</div>`)
+    .join("");
+  setRulePreview(`Matches ${data.matches} stored message${data.matches === 1 ? "" : "s"}${samples}`);
+}
+
+for (const id of ["#rule-from", "#rule-text"]) {
+  $(id).addEventListener("input", () => {
+    clearTimeout(rulePreviewTimer);
+    rulePreviewTimer = setTimeout(previewSpamRule, 300);
+  });
 }
 
 // --- Send ---
@@ -781,6 +973,8 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && e.target.id === "login-password") login();
   if (e.key === "Enter" && e.target.id === "compose-input") sendReply();
   if (e.key === "Enter" && e.target.id === "new-msg-text") sendNewMessage();
+  if (e.key === "Enter" && (e.target.id === "rule-from" || e.target.id === "rule-text")) addSpamRule();
+  if (e.key === "Escape" && $("#spam-rules-modal").style.display !== "none") return hideSpamRules();
   if (e.key === "Escape") {
     hideNewMessage();
     closeChat();

@@ -37,7 +37,7 @@ Works with any hardware compatible with gammu-smsd. Example setup:
 
 The repo has two images, built with the repo root as context:
 
-- `docker/gammu.Dockerfile`: Debian `gammu-smsd` plus `pushover-notify.sh`. Mount the config at `/etc/gammu-smsdrc` and the database directory at `/var/lib/gammu`.
+- `docker/gammu.Dockerfile`: Debian `gammu-smsd` plus `pushover-notify.sh` and `spam.py` (with `python3`, for the spam rules). Mount the config at `/etc/gammu-smsdrc` and the database directory at `/var/lib/gammu`.
 - `docker/gui.Dockerfile`: the web UI under gunicorn on port 5001.
 
 Compose can build them straight from GitHub:
@@ -200,7 +200,7 @@ git push
 ssh dietpi@<host> 'cd ~/gammu-smsd-gui && git pull --ff-only && venv/bin/pip install -q -r requirements.txt && sudo systemctl restart gammu-smsd-gui'
 ```
 
-`.env` and `contacts.csv` are gitignored, so pulls never touch them.
+`.env`, `contacts.csv` and `spam-rules.json` are gitignored, so pulls never touch them.
 
 ## HTTPS (needed for the PWA)
 
@@ -215,7 +215,7 @@ The contacts come from one of two sources:
 1. **Google sync** (`contacts_sync.py`, Google People API): writes `contacts.json` next to the database. When this file exists, the app uses it.
 2. **CSV export**: export your Google Contacts as "Google CSV" and save it as `contacts.csv` in the project directory (gitignored; `contacts.example.csv` shows the format). Set `CONTACTS_CSV`.
 
-The app checks the source file on each request and reloads it when it changes. No restart is needed. Each load also writes `contacts.tsv` (number, tab, name) next to the database. `pushover-notify.sh` reads it, so the gammu-smsd side needs no Python. Set `CONTACTS_TSV` if the file is not at `/var/lib/gammu/contacts.tsv`.
+The app checks the source file on each request and reloads it when it changes. No restart is needed. Each load also writes `contacts.tsv` (number, tab, name) next to the database. `pushover-notify.sh` reads it, so the notification needs no Python for the name. Set `CONTACTS_TSV` if the file is not at `/var/lib/gammu/contacts.tsv`.
 
 ### Google sync
 
@@ -244,6 +244,28 @@ Then:
 - To stop the access: [Google Account → Security → Your connections to third-party apps](https://myaccount.google.com/connections), remove `SMS contacts`.
 
 Google returns a number in E.164 form (`+421905123456`) when it can parse it, so a contact saved as `0905 123 456` still matches the sender numbers that gammu stores.
+
+## Spam
+
+Spam rules move incoming messages into a Spam folder. A spam message is not in the Messages list, it does not count as unread, and it sends no Pushover notification. Nothing is deleted: the rules only decide where the app shows a message. When you change a rule, the stored messages move at once.
+
+Open the folder with the Spam button (a crossed circle) in the list header. **Rules** in the folder opens the rule list. A rule has a sender condition, a text condition, or both. With both, both must match.
+
+| Condition | Plain value | `/regex/` |
+|-----------|-------------|-----------|
+| Sender | the whole sender: a number (`+421900123456`, spaces do not matter) or a name (`InfoSMS`) | searched in the sender, for example `/^(info\|promo)/` |
+| Text | the message contains it, for example `výhra` | searched in the text, for example `/bit\.ly\|tinyurl/` |
+
+Case and diacritics do not matter, so `vyhra` matches "VÝHRA". The regex syntax is that of Python. While you type a rule, the dialog shows how many stored messages it matches, with three examples. Each saved rule shows this count too.
+
+Two shortcuts make rules from a chat:
+
+- The crossed circle in the chat header blocks that sender.
+- **Not spam** in a spam chat removes the block of that sender. If another rule still matches, the sender goes to the "Never spam" list, which wins over all rules.
+
+A contact is never spam, so a text rule cannot hide a message from a person you know. Outgoing messages are never spam. A long incoming SMS is stored in parts, and a text rule sees each part alone.
+
+The rules are in `spam-rules.json` next to the database (set `SPAM_RULES` for another path). `spam-rules.example.json` is a sample with common Slovak spam patterns (link shorteners, casino, prizes, loans, fake parcel fees) and one combined rule. To start from it, copy it to that place, or type its rules into the dialog. Check each count: a pattern like the link shorteners also matches honest senders. `spam.py` holds the matching. The web app imports it, and `pushover-notify.sh` runs `python3 spam.py check` from its own directory, so both decide the same. The hook needs `python3` for this; the Docker image has it. Without `python3`, without `spam.py` or without the rules file, the hook treats nothing as spam and sends the notification.
 
 ## Gammu unicode support
 

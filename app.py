@@ -5,7 +5,6 @@ import random
 import re
 import secrets
 import sqlite3
-import unicodedata
 from datetime import timedelta
 from functools import wraps
 
@@ -19,7 +18,9 @@ from flask import (
 )
 
 import contacts_sync
+import spam
 from contacts_sync import normalize_phone
+from spam import fold
 
 for var in ("GAMMU_DB_PATH", "GAMMU_GUI_PASSWORD"):
     if var not in os.environ:
@@ -131,8 +132,8 @@ def get_contacts():
 def write_contacts_tsv(contacts):
     """Write number<TAB>name next to the database for pushover-notify.sh.
 
-    gammu-smsd runs the hook, possibly in another container without Python,
-    so it gets a ready lookup table. Same mode as the database file.
+    gammu-smsd runs the hook, possibly in another container, so it gets a
+    ready lookup table. Same mode as the database file.
     """
     db_dir = os.path.dirname(os.path.abspath(GAMMU_DB_PATH))
     path = os.path.join(db_dir, "contacts.tsv")
@@ -150,6 +151,47 @@ def write_contacts_tsv(contacts):
 
 
 get_contacts()
+
+
+_spam = {"key": "not loaded", "rules": spam.Rules()}
+
+
+def get_spam_rules():
+    """Current spam rules. Reloads when spam-rules.json changes."""
+    try:
+        key = os.stat(spam.rules_path()).st_mtime_ns
+    except OSError:
+        key = None
+    if key != _spam["key"]:
+        _spam.update(key=key, rules=spam.load(spam.rules_path()))
+    return _spam["rules"]
+
+
+def save_spam_rules(rules):
+    """Same mode as the database file: the gammu-smsd hook reads the rules."""
+    mode = os.stat(GAMMU_DB_PATH).st_mode & 0o666 if os.path.exists(GAMMU_DB_PATH) else None
+    spam.save(spam.rules_path(), rules, mode)
+    _spam["key"] = "saved"  # the next request loads the file again
+
+
+def spam_checker():
+    """A function (number, text) -> bool: is this incoming message spam?
+    A contact is never spam."""
+    rules = get_spam_rules()
+    if not rules.rules:
+        return lambda number, text: False
+    names = get_contacts()["lookup"]
+
+    def check(number, text):
+        if names.get(normalize_phone(number)):
+            return False
+        return rules.match(number, text) is not None
+    return check
+
+
+def spam_view():
+    """True when the request is for the Spam folder (?spam=1)."""
+    return request.args.get("spam") == "1"
 
 
 def get_db():
@@ -277,15 +319,12 @@ ALL_MESSAGES_SQL = """
 """
 
 
-def fold(text):
-    """Lowercase without diacritics, for search: "Štefan" -> "stefan"."""
-    decomposed = unicodedata.normalize("NFD", text or "")
-    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
-
-
 @app.route("/api/conversations")
 @login_required
 def conversations():
+    """The conversations of the Messages list, or with ?spam=1 of the Spam
+    folder. A message is in exactly one of the two: an incoming message that a
+    spam rule matches is in Spam, every other message is in Messages."""
     db = get_db()
     try:
         rows = db.execute(f"""
@@ -297,9 +336,17 @@ def conversations():
         db.close()
 
     names = get_contacts()["lookup"]
+    is_spam = spam_checker()
+    want_spam = spam_view()
     convos = {}
+    spam_numbers = set()
     for row in rows:
         num = row["number"]
+        row_spam = row["direction"] == "incoming" and is_spam(num, row["text"])
+        if row_spam:
+            spam_numbers.add(num)
+        if row_spam != want_spam:
+            continue
         if num not in convos:
             convos[num] = {
                 "number": num,
@@ -313,10 +360,9 @@ def conversations():
     db = get_db()
     try:
         unread_rows = db.execute("""
-            SELECT SenderNumber, COUNT(*) as cnt
+            SELECT SenderNumber, TextDecoded
             FROM inbox
             WHERE Processed = 'false' AND TextDecoded != ''
-            GROUP BY SenderNumber
         """).fetchall()
     except sqlite3.OperationalError:
         # Processed column may not exist in all gammu versions
@@ -324,20 +370,27 @@ def conversations():
     finally:
         db.close()
 
+    spam_unread = 0
     for row in unread_rows:
         num = row["SenderNumber"]
-        if num in convos:
-            convos[num]["unread_count"] = row["cnt"]
+        row_spam = is_spam(num, row["TextDecoded"])
+        spam_unread += row_spam
+        if row_spam == want_spam and num in convos:
+            convos[num]["unread_count"] = convos[num].get("unread_count", 0) + 1
 
     result = sorted(convos.values(), key=lambda c: c["last_time"], reverse=True)
-    return jsonify(result)
+    return jsonify({
+        "conversations": result,
+        "spam": {"conversations": len(spam_numbers), "unread": spam_unread},
+    })
 
 
 @app.route("/api/search")
 @login_required
 def search():
     """Messages whose text contains every word of q (case and diacritics
-    ignored), newest first. At most 100."""
+    ignored), newest first. At most 100. With ?spam=1 it searches the Spam
+    folder, else the Messages list."""
     words = fold(request.args.get("q", "")).split()
     if not words or sum(map(len, words)) < 2:
         return jsonify([])
@@ -350,8 +403,12 @@ def search():
     finally:
         db.close()
     names = get_contacts()["lookup"]
+    is_spam = spam_checker()
+    want_spam = spam_view()
     hits = []
     for r in rows:
+        if (r["direction"] == "incoming" and is_spam(r["number"], r["text"])) != want_spam:
+            continue
         text = fold(r["text"])
         if all(w in text for w in words):
             hits.append({**dict(r), "name": names.get(normalize_phone(r["number"]), "")})
@@ -417,7 +474,21 @@ def conversation_messages(number):
     finally:
         db.close()
 
-    return jsonify([dict(m) for m in messages])
+    is_spam = spam_checker()
+    want_spam = spam_view()
+    return jsonify([
+        dict(m) for m in messages
+        if (m["direction"] == "incoming" and is_spam(number, m["text"])) == want_spam
+    ])
+
+
+def view_ids(number, rows):
+    """The inbox IDs of this request's view: with ?spam=1 the spam messages of
+    the number, else its other messages. Empty continuation parts go with both."""
+    is_spam = spam_checker()
+    want_spam = spam_view()
+    return [(r["ID"],) for r in rows
+            if not r["TextDecoded"] or is_spam(number, r["TextDecoded"]) == want_spam]
 
 
 @app.route("/api/conversations/<path:number>/read", methods=["POST"])
@@ -425,7 +496,10 @@ def conversation_messages(number):
 def mark_read(number):
     db = get_db()
     try:
-        db.execute("UPDATE inbox SET Processed = 'true' WHERE SenderNumber = ? AND Processed = 'false'", (number,))
+        rows = db.execute(
+            "SELECT ID, TextDecoded FROM inbox WHERE SenderNumber = ? AND Processed = 'false'", (number,)
+        ).fetchall()
+        db.executemany("UPDATE inbox SET Processed = 'true' WHERE ID = ?", view_ids(number, rows))
         db.commit()
     finally:
         db.close()
@@ -482,13 +556,112 @@ def send():
 def delete_conversation(number):
     db = get_db()
     try:
-        db.execute("DELETE FROM inbox WHERE SenderNumber = ?", (number,))
-        db.execute("DELETE FROM sentitems WHERE DestinationNumber = ?", (number,))
+        rows = db.execute("SELECT ID, TextDecoded FROM inbox WHERE SenderNumber = ?", (number,)).fetchall()
+        db.executemany("DELETE FROM inbox WHERE ID = ?", view_ids(number, rows))
+        if not spam_view():
+            db.execute("DELETE FROM sentitems WHERE DestinationNumber = ?", (number,))
         db.commit()
     finally:
         db.close()
 
     return jsonify({"ok": True})
+
+
+# --- Spam rules ---
+
+def incoming_messages():
+    db = get_db()
+    try:
+        return db.execute("""
+            SELECT SenderNumber AS number, TextDecoded AS text FROM inbox
+            WHERE TextDecoded != '' ORDER BY ReceivingDateTime DESC
+        """).fetchall()
+    finally:
+        db.close()
+
+
+def rule_hits(rule, rules, messages):
+    """The stored incoming messages that this rule moves to Spam. Contacts
+    and allowed senders stay out."""
+    names = get_contacts()["lookup"]
+    return [m for m in messages
+            if rule.matches(m["number"], m["text"])
+            and not names.get(normalize_phone(m["number"]))
+            and not rules.allowed(m["number"])]
+
+
+def spam_rules_json():
+    rules = get_spam_rules()
+    messages = incoming_messages()
+    return jsonify({
+        "rules": [{**r.as_dict(), "matches": len(rule_hits(r, rules, messages))} for r in rules.rules],
+        "allow": rules.allow,
+    })
+
+
+@app.route("/api/spam/rules", methods=["GET", "POST"])
+@login_required
+def spam_rules():
+    """GET: the rules, each with the count of stored messages it matches.
+    POST {from, text}: add a rule. With "preview": true nothing is saved; the
+    answer says what the rule would match."""
+    if request.method == "GET":
+        return spam_rules_json()
+    data = request.get_json(silent=True) or {}
+    try:
+        rule = spam.Rule(str(data.get("from") or ""), str(data.get("text") or ""))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    rules = get_spam_rules()
+    if data.get("preview"):
+        hits = rule_hits(rule, rules, incoming_messages())
+        return jsonify({"matches": len(hits), "samples": [dict(m) for m in hits[:3]]})
+    if not any(r.sender == rule.sender and r.text == rule.text for r in rules.rules):
+        rules.rules.append(rule)
+    if rule.blocks_sender(rule.sender):
+        # "Block" after "Not spam": the sender must not stay allowed.
+        rules.allow = [a for a in rules.allow if spam.sender_key(a) != spam.sender_key(rule.sender)]
+    try:
+        save_spam_rules(rules)
+    except OSError as e:
+        return jsonify({"error": f"Cannot save the rules: {e}"}), 500
+    return spam_rules_json()
+
+
+@app.route("/api/spam/rules/<rule_id>", methods=["DELETE"])
+@login_required
+def delete_spam_rule(rule_id):
+    rules = get_spam_rules()
+    rules.rules = [r for r in rules.rules if r.id != rule_id]
+    try:
+        save_spam_rules(rules)
+    except OSError as e:
+        return jsonify({"error": f"Cannot save the rules: {e}"}), 500
+    return spam_rules_json()
+
+
+@app.route("/api/spam/allow", methods=["POST", "DELETE"])
+@login_required
+def spam_allow():
+    """POST {sender}: "Not spam". Removes the rule that blocks only this
+    sender. When another rule still matches the sender's messages, the sender
+    goes to the allow list. DELETE {sender}: take the sender off that list."""
+    sender = str((request.get_json(silent=True) or {}).get("sender") or "").strip()
+    if not sender:
+        return jsonify({"error": "missing 'sender'"}), 400
+    rules = get_spam_rules()
+    key = spam.sender_key(sender)
+    rules.allow = [a for a in rules.allow if spam.sender_key(a) != key]
+    if request.method == "POST":
+        rules.rules = [r for r in rules.rules if not r.blocks_sender(sender)]
+        texts = [m["text"] for m in incoming_messages() if m["number"] == sender]
+        if any(r.matches(sender, t) for r in rules.rules for t in texts):
+            rules.allow.append(sender)
+    try:
+        save_spam_rules(rules)
+    except OSError as e:
+        return jsonify({"error": f"Cannot save the rules: {e}"}), 500
+    return spam_rules_json()
 
 
 if __name__ == "__main__":

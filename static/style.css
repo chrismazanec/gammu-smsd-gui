@@ -648,3 +648,117 @@ body {
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
   white-space: nowrap;
 }
+
+/* Spam folder and rules */
+.sidebar-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.sidebar.spam .main-only,
+.sidebar:not(.spam) .spam-only {
+  display: none !important;
+}
+
+.svg-btn {
+  vertical-align: middle;
+  line-height: 0;
+}
+
+.svg-btn svg {
+  display: block;
+}
+
+/* Unread spam: a quiet mark, not a count. */
+#spam-btn.has-unread {
+  color: var(--accent);
+}
+
+#chat-block:hover {
+  color: var(--danger);
+}
+
+.btn-text {
+  background: var(--surface2);
+  border: none;
+  border-radius: 8px;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 0.85rem;
+  padding: 0.35rem 0.7rem;
+  white-space: nowrap;
+}
+
+.btn-text:hover {
+  background: var(--incoming);
+}
+
+.modal-rules {
+  max-width: 460px;
+  max-height: 90dvh;
+  overflow-y: auto;
+}
+
+.rules-list {
+  margin-bottom: 1rem;
+}
+
+.rule-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.rule-cond {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.9rem;
+}
+
+.rule-cond code {
+  background: var(--bg);
+  border-radius: 4px;
+  padding: 0.1rem 0.3rem;
+}
+
+.rule-label,
+.rule-count,
+.rule-section,
+.rule-empty,
+.rule-hint,
+.rule-preview {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.rule-section {
+  margin-top: 0.9rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.rule-preview {
+  margin: -0.3rem 0 0.6rem;
+}
+
+.rule-preview:empty {
+  display: none;
+}
+
+.rule-preview.error {
+  color: var(--danger);
+}
+
+.rule-sample {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rule-hint {
+  margin-bottom: 1rem;
+}

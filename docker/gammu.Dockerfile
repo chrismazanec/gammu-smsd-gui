@@ -4,10 +4,10 @@
 FROM debian:trixie-slim
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends gammu-smsd libdbd-sqlite3 sqlite3 curl ca-certificates tzdata \
+ && apt-get install -y --no-install-recommends gammu-smsd libdbd-sqlite3 sqlite3 curl ca-certificates tzdata python3 \
  && rm -rf /var/lib/apt/lists/*
 
-COPY pushover-notify.sh /usr/local/bin/pushover-notify.sh
+COPY pushover-notify.sh spam.py /usr/local/bin/
 
 # Foreground, logs to stderr when the config says "logfile = stderr".
 CMD ["gammu-smsd", "--config", "/etc/gammu-smsdrc"]
