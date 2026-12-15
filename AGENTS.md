@@ -49,6 +49,7 @@ Outgoing text over 70 chars is split client-side in `send()` (`app.py`) into 67-
 
 - Emoji in incoming SMS are limited by gammu itself (outside the Basic Multilingual Plane) — this is a known upstream limitation, not a bug in this app.
 - `Processed` column on `inbox` (used for unread tracking) may not exist in all gammu versions — `conversations()` already catches `sqlite3.OperationalError` for this; preserve that if touching unread logic.
+- gammu-smsd logs `DBI error -6: An invalid or out-of-range index was passed to libdbi` every 30 s. This is known log noise, not a fault and not from this app: do not report it and do not investigate it again. On each poll gammu-smsd reads the `outbox`; when it is empty, `dbi_result_next_row()` correctly finds no row, but Debian's libdbi (patch `re-enable_call_to_error_handler.patch`) also sends `DBI_ERROR_BADIDX` (-6) to the error callback, and gammu-smsd logs each callback error. It shows on the Docker image and on the plain install. A different DBI error number is a real finding.
 - gammu-smsd must be pointed at the modem via `/dev/serial/by-id/...`, never `/dev/ttyUSB0`. If the modem drops off USB while the daemon holds the port, it re-enumerates as `ttyUSB1` and gammu-smsd retries the old path forever without exiting — so the `Restart=on-failure` drop-in never fires. With a by-id path the daemon's own 30 s retry reconnects by itself.
 
 ## Deployment
