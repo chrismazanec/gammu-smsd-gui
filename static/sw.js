@@ -17,6 +17,27 @@ self.addEventListener("activate", (e) => {
   );
 });
 
+// The push is empty (push.py), so the notification says only "New SMS". While it
+// is there, Android shows a dot on the app icon; app.js closes it after reading.
+self.addEventListener("push", (e) => {
+  e.waitUntil(self.registration.showNotification("SMS", {
+    body: "New SMS",
+    tag: "sms",
+    renotify: true,
+    icon: "/static/icon-192.png",
+  }));
+});
+
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  e.waitUntil((async () => {
+    const [win] = await self.clients.matchAll({ type: "window" });
+    if (!win) return self.clients.openWindow("/#unread");
+    win.postMessage("open-unread");
+    return win.focus();
+  })());
+});
+
 self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET") return;
   const url = new URL(e.request.url);

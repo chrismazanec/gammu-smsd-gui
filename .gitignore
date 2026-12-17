@@ -11,3 +11,5 @@ AGENTS.local.md
 contacts.tsv
 contacts.json
 spam-rules.json
+push.json
+push.json.tmp

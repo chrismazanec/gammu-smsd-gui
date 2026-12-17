@@ -670,6 +670,10 @@ body {
   display: block;
 }
 
+#push-btn.on {
+  color: var(--accent);
+}
+
 /* Unread spam: a quiet mark, not a count. */
 #spam-btn.has-unread {
   color: var(--accent);

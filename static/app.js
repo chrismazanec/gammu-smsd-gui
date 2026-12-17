@@ -127,9 +127,10 @@ async function showApp() {
   await loadConversations();
   startPolling();
   loadSyncStatus();
+  loadPushStatus();
 
-  // Open conversation from URL hash: #%2B1234567890, or #sms-<inbox ID>
-  // from the Pushover link, which carries no number.
+  // Open conversation from URL hash: #%2B1234567890, #sms-<inbox ID> from the
+  // Pushover link, which carries no number, or #unread from a Web Push.
   let hash = decodeURIComponent(window.location.hash.slice(1));
   if (hash === "spam") {
     // A reload in the Spam folder starts in Messages.
@@ -142,7 +143,9 @@ async function showApp() {
       const res = await api(`/api/inbox/${id}`);
       hash = res?.ok ? (await res.json()).number : "";
     }
-    if (hash) {
+    if (hash === "unread") {
+      openUnread();
+    } else if (hash) {
       const convo = convosCache.find(c => c.number === hash);
       openConversation(hash, convo?.name);
     }
@@ -161,6 +164,7 @@ async function loadConversations() {
   const btn = $("#spam-btn");
   btn.classList.toggle("has-unread", spamInfo.unread > 0);
   btn.title = spamInfo.conversations ? `Spam (${spamInfo.conversations})` : "Spam";
+  if (!view && !convosCache.some((c) => c.unread_count)) closeNotification();
   if (searchQuery()) renderSearch();
   else renderConversations(convosCache);
 }
@@ -454,8 +458,8 @@ async function openConversation(number, name, fromHistory = false, focus = null)
   $("#messages").innerHTML = "";
   await loadMessages(focus);
 
-  // Mark messages as read
-  api(`/api/conversations/${encodeURIComponent(number)}/read${viewQuery("?")}`, { method: "POST" });
+  // Mark messages as read, before the list loads: it closes the notification
+  await api(`/api/conversations/${encodeURIComponent(number)}/read${viewQuery("?")}`, { method: "POST" });
   loadConversations();
 }
 
@@ -924,6 +928,94 @@ async function syncContacts() {
     btn.classList.remove("spinning");
   }
 }
+
+// --- Web Push ---
+// The server sends an empty push for a new SMS; sw.js shows the notification.
+
+// The service worker registration, or null where the browser has no Web Push.
+async function pushRegistration() {
+  if (!("serviceWorker" in navigator && "PushManager" in window)) return null;
+  return navigator.serviceWorker.ready;
+}
+
+function showPushStatus(on) {
+  const btn = $("#push-btn");
+  btn.style.display = "";
+  btn.classList.toggle("on", on);
+  btn.setAttribute("aria-pressed", on);
+  btn.title = on ? "Notifications on this device: on" : "Notifications on this device: off";
+}
+
+async function loadPushStatus() {
+  const reg = await pushRegistration();
+  if (!reg) return;
+  const sub = await reg.pushManager.getSubscription();
+  if (!sub) return showPushStatus(false);
+  const res = await api("/api/push");
+  if (!res?.ok) return;
+  // Another key: the server lost push.json, so this subscription is dead.
+  const { key } = await res.json();
+  const own = btoa(String.fromCharCode(...new Uint8Array(sub.options.applicationServerKey)))
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  if (own !== key) {
+    await sub.unsubscribe();
+    return showPushStatus(false);
+  }
+  const saved = await postJson("/api/push", { endpoint: sub.endpoint });
+  showPushStatus(!!saved?.ok);
+}
+
+async function togglePush() {
+  const btn = $("#push-btn");
+  btn.disabled = true;
+  try {
+    const reg = await pushRegistration();
+    const old = await reg.pushManager.getSubscription();
+    if (btn.classList.contains("on")) {
+      if (old) {
+        const res = await postJson("/api/push", { endpoint: old.endpoint }, "DELETE");
+        if (!res?.ok) return toast("Not changed: server not reachable", true);
+        await old.unsubscribe();
+      }
+      showPushStatus(false);
+      return toast("Notifications off");
+    }
+    if (await Notification.requestPermission() !== "granted") {
+      return toast("Notifications are blocked in the browser settings", true);
+    }
+    const res = await api("/api/push");
+    if (!res?.ok) return toast("Not changed: server not reachable", true);
+    const { key } = await res.json();
+    const sub = old || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    const saved = await postJson("/api/push", { endpoint: sub.endpoint });
+    if (!saved?.ok) return toast("Not changed: server not reachable", true);
+    showPushStatus(true);
+    toast("Notifications on");
+  } catch (e) {
+    toast(`Notifications failed: ${e.message}`, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// No unread SMS: take the notification away, and with it the dot on the icon.
+async function closeNotification() {
+  const reg = await navigator.serviceWorker?.getRegistration();
+  for (const n of await reg?.getNotifications({ tag: "sms" }) || []) n.close();
+}
+
+// The newest conversation with an unread SMS (the list is sorted by time).
+function openUnread() {
+  const convo = convosCache.find((c) => c.unread_count);
+  if (convo) openConversation(convo.number, convo.name);
+}
+
+navigator.serviceWorker?.addEventListener("message", async (e) => {
+  if (e.data !== "open-unread" || $("#app").style.display === "none") return;
+  if (spamView) return leaveSpam(); // the list then shows the unread SMS
+  await loadConversations();
+  openUnread();
+});
 
 let toastTimer = null;
 function toast(text, error = false, action = null) {

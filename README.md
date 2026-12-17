@@ -5,11 +5,13 @@ Web UI for reading and replying to SMS via a gammu-smsd modem. Pushover notifica
 ```
 Phone browser (via Tailscale) → Flask app (Pi :5001) → gammu-smsd SQLite DB
 Incoming SMS → gammu-smsd RunOnReceive → pushover-notify.sh → Pushover
+Incoming SMS → gammu-smsd SQLite DB → Flask app → Web Push → installed app
 ```
 
 - **Read**: queries `inbox` + `sentitems` tables
 - **Send**: inserts into `outbox` table (gammu-smsd picks it up and sends)
 - **Notify**: Pushover push notification on incoming SMS. By default Pushover gets only "New SMS" and a link with the inbox ID, never the number, the name or the text. The link opens the conversation after login. Set `PUSHOVER_SHOW_SENDER=1` to put the sender (contact name or number) into the title, or `PUSHOVER_SHOW_TEXT=1` to put the sender and the text into the notification
+- **Web Push** (optional): the installed app shows its own "New SMS" notification, and Android puts a dot on the app icon
 - **Contacts**: resolves phone numbers to names via Google Contacts CSV export; search by name or number when you write a new SMS
 - Conversations grouped by phone number. Delete one: swipe left (touch; an Undo button shows for 5 s before the server deletes), the trash icon on hover (mouse), or the trash icon in the chat header (both ask first)
 - **Search**: one field for names, numbers and message text (case and diacritics do not matter); a message hit opens the conversation at that message
@@ -200,11 +202,19 @@ git push
 ssh dietpi@<host> 'cd ~/gammu-smsd-gui && git pull --ff-only && venv/bin/pip install -q -r requirements.txt && sudo systemctl restart gammu-smsd-gui'
 ```
 
-`.env`, `contacts.csv` and `spam-rules.json` are gitignored, so pulls never touch them.
+`.env`, `contacts.csv`, `spam-rules.json` and `push.json` are gitignored, so pulls never touch them.
 
 ## HTTPS (needed for the PWA)
 
 Browsers install a PWA and run its service worker only over HTTPS. Put a reverse proxy in front of gunicorn, for example Caddy, and bind gunicorn to `127.0.0.1`. To keep the app private (LAN and Tailscale only), get the certificate through the ACME DNS challenge, so no port has to be open to the internet. Then set `GAMMU_GUI_URL` in `.env` to the HTTPS address.
+
+## Web Push
+
+The app can send its own notifications, next to Pushover or in place of it. It needs HTTPS. Tap the bell in the list header, on each device. Android then shows a dot on the app icon while the notification is there. Some launchers show a number.
+
+The push is empty: the push service (Google for Chrome) sees that one was sent, but no number, name, text or ID. The notification says only "New SMS", and a tap opens the newest unread conversation. Spam sends no push. When the app shows no unread SMS, it closes the notification. An SMS that you read on another device keeps its notification until you open the app.
+
+There is nothing to configure. The web app looks for new SMS every 3 s and sends the push itself, so it must run, with one gunicorn worker (the default), and reach the internet. `push.json` next to the database holds the signing key and the subscriptions. Keep it private. If you lose it, tap the bell again on each device.
 
 ## Contacts
 

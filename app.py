@@ -18,6 +18,7 @@ from flask import (
 )
 
 import contacts_sync
+import push
 import spam
 from contacts_sync import normalize_phone
 from spam import fold
@@ -662,6 +663,49 @@ def spam_allow():
     except OSError as e:
         return jsonify({"error": f"Cannot save the rules: {e}"}), 500
     return spam_rules_json()
+
+
+# --- Web Push ---
+
+def new_sms(after):
+    """The newest inbox ID after `after` that is an SMS and not spam, or None."""
+    db = get_db()
+    try:
+        rows = db.execute("""
+            SELECT ID, SenderNumber, TextDecoded FROM inbox
+            WHERE ID > ? AND TextDecoded != '' ORDER BY ID DESC
+        """, (after,)).fetchall()
+    finally:
+        db.close()
+    is_spam = spam_checker()
+    return next((r["ID"] for r in rows if not is_spam(r["SenderNumber"], r["TextDecoded"])), None)
+
+
+@app.route("/api/push", methods=["GET", "POST", "DELETE"])
+@login_required
+def push_subscription():
+    """GET: the public key. POST or DELETE {endpoint}: add or remove this browser."""
+    if request.method == "GET":
+        return jsonify({"key": push.public_key()})
+    endpoint = (request.get_json(silent=True) or {}).get("endpoint")
+    if not isinstance(endpoint, str) or not endpoint.startswith("https://"):
+        return jsonify({"error": "missing 'endpoint'"}), 400
+    if request.method == "DELETE":
+        push.unsubscribe(endpoint)
+    else:
+        db = get_db()
+        try:
+            newest = db.execute("SELECT COALESCE(MAX(ID), 0) FROM inbox").fetchone()[0]
+        finally:
+            db.close()
+        push.subscribe(endpoint, newest)
+    return jsonify({"ok": True})
+
+
+# With "python app.py" the Flask reloader runs this file in two processes: only
+# the one that serves starts the loop.
+if __name__ != "__main__" or os.environ.get("WERKZEUG_RUN_MAIN"):
+    push.start(new_sms)
 
 
 if __name__ == "__main__":

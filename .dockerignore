@@ -7,3 +7,5 @@ __pycache__
 contacts.csv
 contacts.csv.*
 AGENTS.local.md
+push.json
+push.json.tmp
