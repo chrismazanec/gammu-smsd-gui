@@ -17,23 +17,25 @@ self.addEventListener("activate", (e) => {
   );
 });
 
-// The push is empty (push.py), so the notification says only "New SMS". While it
-// is there, Android shows a dot on the app icon; app.js closes it after reading.
+// One notification for each SMS (push.py, new_sms() in app.py). Android counts
+// them for the badge on the app icon; app.js closes them after reading.
 self.addEventListener("push", (e) => {
-  e.waitUntil(self.registration.showNotification("SMS", {
-    body: "New SMS",
-    tag: "sms",
-    renotify: true,
+  const sms = e.data?.json();
+  e.waitUntil(self.registration.showNotification(sms?.title || "SMS", {
+    body: sms?.text || "New SMS",
+    tag: sms ? `sms-${sms.id}` : "sms",
+    data: sms && { id: sms.id, number: sms.number },
     icon: "/static/icon-192.png",
   }));
 });
 
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
+  const id = e.notification.data?.id;
   e.waitUntil((async () => {
     const [win] = await self.clients.matchAll({ type: "window" });
-    if (!win) return self.clients.openWindow("/#unread");
-    win.postMessage("open-unread");
+    if (!win) return self.clients.openWindow(id ? `/#sms-${id}` : "/");
+    if (id) win.postMessage({ openSms: id });
     return win.focus();
   })());
 });

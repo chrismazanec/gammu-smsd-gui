@@ -421,15 +421,16 @@ def search():
 @app.route("/api/inbox/<int:sms_id>")
 @login_required
 def inbox_sender(sms_id):
-    """Sender of one inbox message: the Pushover link has only the ID."""
+    """One inbox message: the link of a notification has only the ID."""
     db = get_db()
     try:
-        row = db.execute("SELECT SenderNumber FROM inbox WHERE ID = ?", (sms_id,)).fetchone()
+        row = db.execute("SELECT SenderNumber, ReceivingDateTime, TextDecoded FROM inbox WHERE ID = ?", (sms_id,)).fetchone()
     finally:
         db.close()
     if not row:
         return jsonify({"error": "not found"}), 404
-    return jsonify({"number": row["SenderNumber"]})
+    return jsonify({"number": row["SenderNumber"], "timestamp": row["ReceivingDateTime"],
+                    "text": row["TextDecoded"]})
 
 
 @app.route("/api/conversations/<path:number>")
@@ -668,26 +669,35 @@ def spam_allow():
 # --- Web Push ---
 
 def new_sms(after):
-    """The newest inbox ID after `after` that is an SMS and not spam, or None."""
+    """The SMS after the inbox ID `after`, without spam, oldest first, for sw.js."""
     db = get_db()
     try:
         rows = db.execute("""
             SELECT ID, SenderNumber, TextDecoded FROM inbox
-            WHERE ID > ? AND TextDecoded != '' ORDER BY ID DESC
+            WHERE ID > ? AND TextDecoded != '' ORDER BY ID
         """, (after,)).fetchall()
     finally:
         db.close()
     is_spam = spam_checker()
-    return next((r["ID"] for r in rows if not is_spam(r["SenderNumber"], r["TextDecoded"])), None)
+    names = get_contacts()["lookup"]
+    # A push holds at most 4 KB, so cut long values.
+    return [{
+        "id": r["ID"],
+        "number": r["SenderNumber"],
+        "title": (names.get(normalize_phone(r["SenderNumber"])) or r["SenderNumber"])[:80],
+        "text": r["TextDecoded"][:800],
+    } for r in rows if not is_spam(r["SenderNumber"], r["TextDecoded"])]
 
 
 @app.route("/api/push", methods=["GET", "POST", "DELETE"])
 @login_required
 def push_subscription():
-    """GET: the public key. POST or DELETE {endpoint}: add or remove this browser."""
+    """GET: the public key. POST {endpoint, p256dh, auth}: add this
+    browser. DELETE {endpoint}: remove it."""
     if request.method == "GET":
         return jsonify({"key": push.public_key()})
-    endpoint = (request.get_json(silent=True) or {}).get("endpoint")
+    data = request.get_json(silent=True) or {}
+    endpoint = data.get("endpoint")
     if not isinstance(endpoint, str) or not endpoint.startswith("https://"):
         return jsonify({"error": "missing 'endpoint'"}), 400
     if request.method == "DELETE":
@@ -698,7 +708,10 @@ def push_subscription():
             newest = db.execute("SELECT COALESCE(MAX(ID), 0) FROM inbox").fetchone()[0]
         finally:
             db.close()
-        push.subscribe(endpoint, newest)
+        try:
+            push.subscribe(endpoint, str(data.get("p256dh")), str(data.get("auth")), newest)
+        except ValueError:
+            return jsonify({"error": "bad keys"}), 400
     return jsonify({"ok": True})
 
 

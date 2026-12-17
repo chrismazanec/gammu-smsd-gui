@@ -11,7 +11,7 @@ Incoming SMS → gammu-smsd SQLite DB → Flask app → Web Push → installed a
 - **Read**: queries `inbox` + `sentitems` tables
 - **Send**: inserts into `outbox` table (gammu-smsd picks it up and sends)
 - **Notify**: Pushover push notification on incoming SMS. By default Pushover gets only "New SMS" and a link with the inbox ID, never the number, the name or the text. The link opens the conversation after login. Set `PUSHOVER_SHOW_SENDER=1` to put the sender (contact name or number) into the title, or `PUSHOVER_SHOW_TEXT=1` to put the sender and the text into the notification
-- **Web Push** (optional): the installed app shows its own "New SMS" notification, and Android puts a dot on the app icon
+- **Web Push** (optional): the installed app shows its own notification with sender and text, encrypted, and Android puts a badge on the app icon
 - **Contacts**: resolves phone numbers to names via Google Contacts CSV export; search by name or number when you write a new SMS
 - Conversations grouped by phone number. Delete one: swipe left (touch; an Undo button shows for 5 s before the server deletes), the trash icon on hover (mouse), or the trash icon in the chat header (both ask first)
 - **Search**: one field for names, numbers and message text (case and diacritics do not matter); a message hit opens the conversation at that message
@@ -210,9 +210,11 @@ Browsers install a PWA and run its service worker only over HTTPS. Put a reverse
 
 ## Web Push
 
-The app can send its own notifications, next to Pushover or in place of it. It needs HTTPS. Tap the bell in the list header, on each device. Android then shows a dot on the app icon while the notification is there. Some launchers show a number.
+The app can send its own notifications, next to Pushover or in place of it. It needs HTTPS. Tap the bell in the list header and allow notifications, once on each device. It cannot be on by default: the browser and Android ask for your permission. The first time can take up to a minute. Later it stays on.
 
-The push is empty: the push service (Google for Chrome) sees that one was sent, but no number, name, text or ID. The notification says only "New SMS", and a tap opens the newest unread conversation. Spam sends no push. When the app shows no unread SMS, it closes the notification. An SMS that you read on another device keeps its notification until you open the app.
+Each SMS gets its own notification with the sender and the text, and a tap opens the conversation at that message. Android shows a badge on the app icon while a notification is there: a dot, or a number, as the launcher decides.
+
+The push is encrypted for the one browser that subscribed (RFC 8291). The push service (Google for Chrome) sees when one was sent and its size, but no number, name or text. The phone can show the text on the lock screen; Android's settings can hide it there. A text over 800 characters is cut in the notification. Spam sends no push. The app closes the notifications of a conversation that you have read. An SMS that you read on another device keeps its notification until you open the app.
 
 There is nothing to configure. The web app looks for new SMS every 3 s and sends the push itself, so it must run, with one gunicorn worker (the default), and reach the internet. `push.json` next to the database holds the signing key and the subscriptions. Keep it private. If you lose it, tap the bell again on each device.
 

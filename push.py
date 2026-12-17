@@ -1,9 +1,10 @@
-"""Web Push to the installed app: an empty "there is a new SMS" signal.
+"""Web Push to the installed app: one encrypted push for each new SMS.
 
-The push service (Google for Chrome) sees that a signal was sent, never a
-number, a name, a text or an ID. push.json next to the database holds the VAPID
-key, made on first use, and the subscriptions: {endpoint: last inbox ID
-signalled}. A failed signal keeps its ID, so the next round sends it again.
+Only the browser that subscribed can decrypt the push (RFC 8291). The push
+service (Google for Chrome) sees when one was sent and its size. push.json next
+to the database holds the VAPID key, made on first use, and the subscriptions:
+{endpoint: {last, p256dh, auth}}, where last is the last inbox ID sent. A failed
+push does not move it, so the next round sends it again.
 """
 import json
 import os
@@ -14,8 +15,11 @@ import urllib.request
 from urllib.parse import urlsplit
 
 import jwt
-from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from jwt.utils import base64url_decode, base64url_encode
 
 LOOK_SECONDS = 3
 # After a fault of the push service or of the network.
@@ -32,9 +36,14 @@ def path():
 def _load():
     try:
         with open(path(), encoding="utf-8") as f:
-            return json.load(f)
+            data = json.load(f)
     except FileNotFoundError:
         return {"key": None, "subscriptions": {}}
+    # The first version stored only the last ID. Such a subscription gets an
+    # empty push until the app opens and sends its keys.
+    data["subscriptions"] = {e: {"last": s} if isinstance(s, int) else s
+                             for e, s in data["subscriptions"].items()}
+    return data
 
 
 def _save(data):
@@ -55,17 +64,41 @@ def public_key():
             ).decode()
             _save(data)
     key = serialization.load_pem_private_key(data["key"].encode(), None)
-    point = key.public_key().public_bytes(
+    return base64url_encode(_point(key)).decode()
+
+
+def _point(private):
+    return private.public_key().public_bytes(
         serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
-    return jwt.utils.base64url_encode(point).decode()
 
 
-def subscribe(endpoint, newest):
-    """`newest`: the newest inbox ID. A new subscription gets no signal for older SMS."""
+def encrypt(text, p256dh, auth):
+    """Encrypt for one browser: RFC 8291, one aes128gcm record (RFC 8188)."""
+    def hkdf(salt, info, length, secret):
+        return HKDF(hashes.SHA256(), length, salt, info).derive(secret)
+
+    browser = base64url_decode(p256dh)
+    own = ec.generate_private_key(ec.SECP256R1())
+    point = _point(own)
+    shared = own.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), browser))
+    secret = hkdf(base64url_decode(auth), b"WebPush: info\0" + browser + point, 32, shared)
+    salt = os.urandom(16)
+    key = hkdf(salt, b"Content-Encoding: aes128gcm\0", 16, secret)
+    nonce = hkdf(salt, b"Content-Encoding: nonce\0", 12, secret)
+    header = salt + (4096).to_bytes(4, "big") + bytes([len(point)]) + point
+    return header + AESGCM(key).encrypt(nonce, text.encode() + b"\x02", None)
+
+
+def subscribe(endpoint, p256dh, auth, newest):
+    """`newest`: the newest inbox ID. A new subscription gets no push for older
+    SMS; a known one keeps its place. Raises ValueError for bad keys."""
+    encrypt("", p256dh, auth)
     with _lock:
         data = _load()
-        if endpoint not in data["subscriptions"]:
-            data["subscriptions"][endpoint] = newest
+        last = data["subscriptions"].get(endpoint, {"last": newest})["last"]
+        new = {"last": last, "p256dh": p256dh, "auth": auth}
+        if data["subscriptions"].get(endpoint) != new:
+            data["subscriptions"][endpoint] = new
             _save(data)
 
 
@@ -76,8 +109,8 @@ def unsubscribe(endpoint):
             _save(data)
 
 
-def send(endpoint, key):
-    """Send one empty push. False: the subscription does not exist any more."""
+def send(endpoint, key, body):
+    """Send one push. False: the subscription does not exist any more."""
     url = urlsplit(endpoint)
     token = jwt.encode({
         "aud": f"{url.scheme}://{url.netloc}",
@@ -85,12 +118,14 @@ def send(endpoint, key):
         "sub": "mailto:sms@example.com",  # push services want a contact; give no real one
     }, key, algorithm="ES256")
     public = public_key()
-    req = urllib.request.Request(endpoint, data=b"", method="POST", headers={
+    headers = {
         "Authorization": f"vapid t={token}, k={public}",
         "TTL": "86400",
         "Urgency": "high",  # wake a sleeping phone
-        "Topic": "sms",     # only the last signal waits for an offline phone
-    })
+    }
+    if body:
+        headers["Content-Encoding"] = "aes128gcm"
+    req = urllib.request.Request(endpoint, data=body, method="POST", headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=15):
             return True
@@ -100,33 +135,41 @@ def send(endpoint, key):
         raise
 
 
+def _sent(endpoint, last):
+    """Store the last ID sent, or with None remove the dead subscription."""
+    with _lock:
+        data = _load()
+        if endpoint not in data["subscriptions"]:
+            return  # unsubscribed meanwhile
+        if last is None:
+            del data["subscriptions"][endpoint]
+        else:
+            data["subscriptions"][endpoint]["last"] = last
+        _save(data)
+
+
 def once(new_sms):
-    """Signal each subscription that has a new SMS. `new_sms(after)` returns the
-    newest inbox ID after `after` that deserves a signal, or None. Returns False
-    when a signal failed."""
+    """Send every subscription its new SMS. `new_sms(after)` returns them after
+    the inbox ID `after`, oldest first, as dicts with "id" for sw.js. Returns
+    False when a push failed."""
     with _lock:
         data = _load()
     ok = True
-    for endpoint, last in data["subscriptions"].items():
-        newest = new_sms(last)
-        if newest is None:
-            continue
-        try:
-            alive = send(endpoint, data["key"])
-        except (OSError, ValueError) as e:
-            # No endpoint in the log: who knows it can address the phone.
-            print(f"Web Push: not sent: {type(e).__name__} {getattr(e, 'code', '')}", flush=True)
-            ok = False
-            continue
-        with _lock:
-            fresh = _load()
-            if endpoint not in fresh["subscriptions"]:
-                continue  # unsubscribed meanwhile
-            if alive:
-                fresh["subscriptions"][endpoint] = newest
-            else:
-                del fresh["subscriptions"][endpoint]
-            _save(fresh)
+    for endpoint, sub in data["subscriptions"].items():
+        for sms in new_sms(sub["last"]):
+            body = b""
+            if "p256dh" in sub:
+                body = encrypt(json.dumps(sms, ensure_ascii=False), sub["p256dh"], sub["auth"])
+            try:
+                alive = send(endpoint, data["key"], body)
+            except (OSError, ValueError) as e:
+                # No endpoint in the log: who knows it can address the phone.
+                print(f"Web Push: not sent: {type(e).__name__} {getattr(e, 'code', '')}", flush=True)
+                ok = False
+                break
+            _sent(endpoint, sms["id"] if alive else None)
+            if not alive:
+                break
     return ok
 
 

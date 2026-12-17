@@ -129,9 +129,9 @@ async function showApp() {
   loadSyncStatus();
   loadPushStatus();
 
-  // Open conversation from URL hash: #%2B1234567890, #sms-<inbox ID> from the
-  // Pushover link, which carries no number, or #unread from a Web Push.
-  let hash = decodeURIComponent(window.location.hash.slice(1));
+  // Open conversation from URL hash: #%2B1234567890, or #sms-<inbox ID>
+  // from a notification (Pushover link or Web Push).
+  const hash = decodeURIComponent(window.location.hash.slice(1));
   if (hash === "spam") {
     // A reload in the Spam folder starts in Messages.
     history.replaceState(null, "", location.pathname + location.search);
@@ -140,12 +140,8 @@ async function showApp() {
     history.replaceState(null, "", location.pathname + location.search);
     const id = hash.match(/^sms-(\d+)$/)?.[1];
     if (id) {
-      const res = await api(`/api/inbox/${id}`);
-      hash = res?.ok ? (await res.json()).number : "";
-    }
-    if (hash === "unread") {
-      openUnread();
-    } else if (hash) {
+      openSms(id);
+    } else {
       const convo = convosCache.find(c => c.number === hash);
       openConversation(hash, convo?.name);
     }
@@ -164,7 +160,7 @@ async function loadConversations() {
   const btn = $("#spam-btn");
   btn.classList.toggle("has-unread", spamInfo.unread > 0);
   btn.title = spamInfo.conversations ? `Spam (${spamInfo.conversations})` : "Spam";
-  if (!view && !convosCache.some((c) => c.unread_count)) closeNotification();
+  if (!view) closeNotifications();
   if (searchQuery()) renderSearch();
   else renderConversations(convosCache);
 }
@@ -930,7 +926,7 @@ async function syncContacts() {
 }
 
 // --- Web Push ---
-// The server sends an empty push for a new SMS; sw.js shows the notification.
+// The server sends an encrypted push for each new SMS; sw.js shows it.
 
 // The service worker registration, or null where the browser has no Web Push.
 async function pushRegistration() {
@@ -961,8 +957,13 @@ async function loadPushStatus() {
     await sub.unsubscribe();
     return showPushStatus(false);
   }
-  const saved = await postJson("/api/push", { endpoint: sub.endpoint });
+  const saved = await savePush(sub);
   showPushStatus(!!saved?.ok);
+}
+
+function savePush(sub) {
+  const { endpoint, keys } = sub.toJSON();
+  return postJson("/api/push", { endpoint, ...keys });
 }
 
 async function togglePush() {
@@ -987,7 +988,7 @@ async function togglePush() {
     if (!res?.ok) return toast("Not changed: server not reachable", true);
     const { key } = await res.json();
     const sub = old || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
-    const saved = await postJson("/api/push", { endpoint: sub.endpoint });
+    const saved = await savePush(sub);
     if (!saved?.ok) return toast("Not changed: server not reachable", true);
     showPushStatus(true);
     toast("Notifications on");
@@ -998,23 +999,32 @@ async function togglePush() {
   }
 }
 
-// No unread SMS: take the notification away, and with it the dot on the icon.
-async function closeNotification() {
+// Take away the notifications of conversations without unread SMS, and with
+// them the badge on the app icon.
+async function closeNotifications() {
+  const unread = new Set(convosCache.filter((c) => c.unread_count).map((c) => c.number));
   const reg = await navigator.serviceWorker?.getRegistration();
-  for (const n of await reg?.getNotifications({ tag: "sms" }) || []) n.close();
+  for (const n of await reg?.getNotifications() || []) {
+    // Without a number: a push without data.
+    if (n.data ? !unread.has(n.data.number) : !unread.size) n.close();
+  }
 }
 
-// The newest conversation with an unread SMS (the list is sorted by time).
-function openUnread() {
-  const convo = convosCache.find((c) => c.unread_count);
-  if (convo) openConversation(convo.number, convo.name);
+// Open the conversation at one inbox message.
+async function openSms(id) {
+  const res = await api(`/api/inbox/${id}`);
+  if (!res?.ok) return;
+  const sms = await res.json();
+  openConversation(sms.number, convosCache.find((c) => c.number === sms.number)?.name, false, sms);
 }
 
-navigator.serviceWorker?.addEventListener("message", async (e) => {
-  if (e.data !== "open-unread" || $("#app").style.display === "none") return;
-  if (spamView) return leaveSpam(); // the list then shows the unread SMS
-  await loadConversations();
-  openUnread();
+navigator.serviceWorker?.addEventListener("message", (e) => {
+  const id = e.data?.openSms;
+  if (!id) return;
+  if (!spamView && $("#app").style.display !== "none") return openSms(id);
+  // From the Spam folder or the login: start again in Messages, at this SMS.
+  history.replaceState(null, "", `#sms-${id}`);
+  location.reload();
 });
 
 let toastTimer = null;
