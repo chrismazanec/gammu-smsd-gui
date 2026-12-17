@@ -212,6 +212,8 @@ Browsers install a PWA and run its service worker only over HTTPS. Put a reverse
 
 The app can send its own notifications, next to Pushover or in place of it. It needs HTTPS. Tap the bell in the list header and allow notifications, once on each device. It cannot be on by default: the browser and Android ask for your permission. The first time can take up to a minute. Later it stays on.
 
+Android may show the notification only on the lock screen and as a badge, with no pop-up at the top. A web app cannot change this. Turn it on once in the Android settings: Apps → SMS → Notifications → the category → **Banners** (other phones call it "Pop on screen").
+
 Each SMS gets its own notification with the sender and the text, and a tap opens the conversation at that message. Android shows a badge on the app icon while a notification is there: a dot, or a number, as the launcher decides.
 
 The push is encrypted for the one browser that subscribed (RFC 8291). The push service (Google for Chrome) sees when one was sent and its size, but no number, name or text. The phone can show the text on the lock screen; Android's settings can hide it there. A text over 800 characters is cut in the notification. Spam sends no push. The app closes the notifications of a conversation that you have read. An SMS that you read on another device keeps its notification until you open the app.
