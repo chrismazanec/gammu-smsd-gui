@@ -208,6 +208,8 @@ ssh dietpi@<host> 'cd ~/gammu-smsd-gui && git pull --ff-only && venv/bin/pip ins
 
 Browsers install a PWA and run its service worker only over HTTPS. Put a reverse proxy in front of gunicorn, for example Caddy, and bind gunicorn to `127.0.0.1`. To keep the app private (LAN and Tailscale only), get the certificate through the ACME DNS challenge, so no port has to be open to the internet. Then set `GAMMU_GUI_URL` in `.env` to the HTTPS address.
 
+If the installed app shows "Server not reachable" on the home Wi-Fi but works over the VPN, the browser may not reach devices in the local network. Newer Android versions give this permission to each app. The installed app runs in the browser that installed it, so allow it there: Android settings → Apps → Chrome → Permissions → **Nearby devices**. Over a VPN the traffic goes through the tunnel, so it works without the permission.
+
 ## Web Push
 
 The app can send its own notifications, next to Pushover or in place of it. It needs HTTPS. Tap the bell in the list header and allow notifications, once on each device. It cannot be on by default: the browser and Android ask for your permission. The first time can take up to a minute. Later it stays on.
