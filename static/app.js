@@ -131,19 +131,24 @@ async function showApp() {
 
   // Open conversation from URL hash: #%2B1234567890, or #sms-<inbox ID>
   // from a notification (Pushover link or Web Push).
+  // A link from another app can also bring the text of a new message: ?text=...#%2B1234567890
+  // opens that chat with the text in the field. Nothing is sent: the user reads it and sends it.
+  // The text leaves the address at once, so a reload does not bring it back.
   const hash = decodeURIComponent(window.location.hash.slice(1));
+  const draft = new URLSearchParams(location.search).get("text");
   if (hash === "spam") {
     // A reload in the Spam folder starts in Messages.
-    history.replaceState(null, "", location.pathname + location.search);
+    history.replaceState(null, "", location.pathname);
   } else if (hash) {
     // Put the list under the chat, so back goes to the list.
-    history.replaceState(null, "", location.pathname + location.search);
+    history.replaceState(null, "", location.pathname);
     const id = hash.match(/^sms-(\d+)$/)?.[1];
     if (id) {
       openSms(id);
     } else {
       const convo = convosCache.find(c => c.number === hash);
-      openConversation(hash, convo?.name);
+      await openConversation(hash, convo?.name);
+      if (draft) $("#compose-input").value = draft;
     }
   }
 }
